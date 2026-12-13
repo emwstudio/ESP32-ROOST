@@ -1,0 +1,25 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "rtp_sender.c"
+        "audio_input.c"
+        "ota_update.c"
+        "../../common/rtp_jpeg.c"
+    INCLUDE_DIRS
+        "."
+        "../../common"
+    REQUIRES
+        app_update
+        esp32-camera
+        esp_app_format
+        esp_driver_i2c
+        esp_event
+        esp_http_client
+        esp_https_ota
+        esp_netif
+        esp_timer
+        esp_wifi
+        json
+        nvs_flash
+        waveshare__esp32_s3_cam_ovxxxx
+)

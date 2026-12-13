@@ -1,0 +1,16 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+build/
+sdkconfig
+managed_components/
+dependencies.lock
+third_party/
+data/
+.superpowers/
+.env
+.env.*
+!.env.example
+*.pem
+*.key

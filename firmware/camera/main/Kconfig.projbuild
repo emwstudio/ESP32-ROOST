@@ -1,0 +1,23 @@
+menu "Roost camera"
+
+config ROOST_WIFI_SSID
+    string "Wi-Fi SSID"
+    default ""
+
+config ROOST_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+
+config ROOST_HUB_IP
+    string "MacBook IPv4 address"
+    default "192.168.1.100"
+
+config ROOST_HUB_VIDEO_PORT
+    int "MacBook video UDP port"
+    default 5000
+
+config ROOST_HUB_TELEMETRY_PORT
+    int "MacBook telemetry UDP port"
+    default 5002
+
+endmenu
