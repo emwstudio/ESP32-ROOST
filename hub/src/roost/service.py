@@ -27,6 +27,7 @@ from .storage import Storage
 from .frame_relay import run_frame_relay as run_relay
 from .visits import generate_daily_summary
 from .visit_recording import VisitBuffer, should_keep_visit
+from .mobile_api import LatestFrame, MobileAPIServer
 
 ALERT_COPY_VERSION = 3
 
@@ -67,7 +68,14 @@ class RoostService:
             source=source,
             motion=True,
             record=not self.event_only,
-            frame_callback=self.visit_buffer.add_frame if self.visit_buffer else None,
+            frame_callback=self.on_camera_frame if self.event_only else None,
+        )
+        self.mobile_frame = LatestFrame()
+        self.mobile_api = MobileAPIServer(
+            database,
+            record_dir,
+            self.mobile_frame,
+            port=int(os.environ.get("ROOST_MOBILE_PORT", "8765")),
         )
         self.caffeinate_process: Optional[subprocess.Popen] = None
         if self.media.ingest:
@@ -103,6 +111,11 @@ class RoostService:
             with self.event_path.open("a", encoding="utf-8") as output:
                 output.write(line + "\n")
         print(line, flush=True)
+
+    def on_camera_frame(self, source_us: int, jpeg: bytes) -> None:
+        if self.visit_buffer:
+            self.visit_buffer.add_frame(source_us, jpeg)
+        self.mobile_frame.publish(source_us, jpeg)
 
     def start(self) -> None:
         if self.started:
@@ -148,6 +161,7 @@ class RoostService:
         self.media.start()
         self.motion_thread = threading.Thread(target=self.motion_loop, name="roost-motion", daemon=True)
         self.motion_thread.start()
+        self.mobile_api.start()
 
     def run(self, seconds: Optional[float] = None) -> None:
         deadline = time.monotonic() + seconds if seconds else None
@@ -199,6 +213,7 @@ class RoostService:
             return
         self.closed = True
         self.stop_event.set()
+        self.mobile_api.stop()
         if self.relay_thread:
             self.relay_thread.join(timeout=2)
         media_status = self.media.stop(stop_microphone=False)
