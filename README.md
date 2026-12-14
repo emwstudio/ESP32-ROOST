@@ -1,8 +1,8 @@
 # ESP32-ROOST
 
-**Version 0.1.0 · MIT License**
+**Version 0.2.0 · MIT License**
 
-用 ESP32 和 MiniCPM 系列模型搭建的阳台喂鸟观察系统：摄像头持续监看，小鸟到访时保存画面与现场声音，桌面小屏实时显示并播报提醒，Mac App 负责录像查阅、行为分析和每日归纳。
+用 ESP32 和 MiniCPM 系列模型搭建的阳台喂鸟观察系统：摄像头持续监看，小鸟到访时保存画面与现场声音，桌面小屏实时显示并播报提醒，Mac App 负责录像查阅、行为分析和每日归纳，iPhone App 支持直播、录像、报告与鸟类贴纸打卡。
 
 ## 项目特点
 
@@ -13,6 +13,7 @@
 - **统计与归纳**：使用 MiniCPM5 汇总到访频次、鸟种分布、行为统计和每日观察记录。
 - **语音提示**：使用 VoxCPM2 生成提示音并发送到小屏扬声器。
 - **Mac App**：查看真实录像、行为证据、候选鸟种、统计和每日归纳，并选择本地数据目录。
+- **iPhone App**：原生 iOS 17+，通过同一局域网内的 Mac 观看原始画质直播、回放到访录像、查看分析报告，并从真实到访打卡解锁鸟类贴纸。
 - **语音实验室**：支持默认音色、文字设计音色和 WAV 参考音色复刻，可自定义文案、试听、导出和发送到小屏。
 - **摄像头 OTA**：支持通过本地网络更新摄像头固件，减少拆装次数。
 
@@ -27,7 +28,8 @@ Mac Hub
   ├── MiniCPM-V API ──────────────► 鸟种与行为分析
   ├── MiniCPM5 API ───────────────► 数据统计与每日归纳
   ├── VoxCPM2 API ────────────────► 小屏语音提示
-  └── SQLite + 事件音视频 ────────► Mac App
+  ├── SQLite + 事件音视频 ────────► Mac App
+  └── 原始 JPEG MJPEG + JSON + MP4 ► iPhone App（直播 / 录像 / 分析 / 图鉴）
 ```
 
 ### 硬件角色
@@ -56,6 +58,7 @@ Mac 负责采集协调、运动检测、数据存储和展示，**不是在本�
 ## 环境要求
 
 - macOS 14 或更高版本
+- iOS 17 或更高版本（使用 iPhone 客户端时）
 - Python 3.9 或更高版本
 - Xcode（用于构建 Mac App）
 - FFmpeg 与 ffprobe
@@ -144,6 +147,19 @@ open macos/Roost/build/Build/Products/Release/Roost.app
 
 App 只读取真实数据。若数据目录不在默认位置，请通过“选择数据目录”指向包含 `roost.db` 和 `live/` 的目录。
 
+## iPhone App
+
+使用 Xcode 打开 `ios/Roost/Roost.xcodeproj`，选择 iPhone 模拟器或自己的 iPhone 运行。实体设备安装所需的 Apple 签名由使用者在 Xcode 中配置。
+
+首次使用时，在“直播 → 连接设置”中填写 Mac 的局域网地址，例如 `192.168.2.27:8765`。iPhone 与 Mac 需连接同一个可互通的 Wi-Fi，Hub 需为 0.2.0 或兼容版本。地址保存在当前 iPhone，之后可直接观看：
+
+- **直播**：Mac 中继的原始 JPEG 画面、实测帧率、全屏观看和断线重连。
+- **录像**：真实到访片段、现场声音、播放与重播、鸟种候选和模型证据。
+- **分析**：真实到访次数、候选鸟种、累计停留、分布与每日归纳。
+- **图鉴**：从真实到访详情打卡解锁贴纸；同一鸟种不重复计数，重启后保留。打卡只保存在本机，不代表模型已确认鸟种，也不进行云同步。
+
+详细连接、接口、素材许可和验收范围见 [iPhone 客户端文档](docs/mobile-ios.md)。
+
 ## Mac App 页面
 
 - **录像**：选择、播放和暂停真实到访片段，调整进度和现场音量。
@@ -200,6 +216,7 @@ sqlite3 -readonly data/roost.db "PRAGMA integrity_check;"
 - 鸟种、数量和食量可能存在误判，请结合原录像复核。
 - Wi-Fi、模型 API 和设备供电异常会影响分析与提醒。
 - 摄像头 OTA 更新前应保证供电和网络稳定，避免中断烧录。
+- iPhone 客户端仅面向可信局域网，不承诺公网直播、远程推送或云同步；直播为画面，现场声音保留在事件录像中。
 
 ## 项目结构
 
@@ -212,6 +229,8 @@ ESP32-ROOST/
 │   ├── src/roost/         # Python Hub、模型客户端与存储
 │   └── tests/             # Python 回归测试
 ├── macos/Roost/           # SwiftUI Mac App
+├── ios/Roost/             # SwiftUI iPhone App 与贴纸素材
+├── ios/Tests/             # iPhone 逻辑与流解析检查
 ├── launchd/               # 可选的自动启动配置
 ├── docs/                  # 设计、实施和验收记录
 └── data/                  # 本地运行数据，不纳入版本控制
@@ -219,8 +238,8 @@ ESP32-ROOST/
 
 ## 版本与开源协议
 
-当前版本：**0.1.0**。
+当前版本：**0.2.0**。
 
-本项目原创代码遵循 **MIT License**，完整条款见 [LICENSE](LICENSE)。第三方驱动与组件遵循各自目录中的许可证声明。
+本项目原创代码遵循 **MIT License**，完整条款见 [LICENSE](LICENSE)。第三方驱动与组件遵循各自目录中的许可证声明。iPhone 鸟类贴纸来自花叔的 `huashu-bird-sticker`，插画采用 CC BY 4.0、项目汇编数据采用 MIT；来源、固定版本和完整声明见 [贴纸许可](ios/Roost/Roost/BirdStickers/ATTRIBUTION.md)。贴纸是收藏插画，不作为识别证据。
 
 欢迎提交 Issue 和 Pull Request。涉及采集、存储或模型行为的修改，请同时提供相应的回归测试与真实场景验证结果。

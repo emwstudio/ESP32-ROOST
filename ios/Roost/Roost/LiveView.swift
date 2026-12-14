@@ -12,7 +12,7 @@ final class LiveViewModel: NSObject, ObservableObject, URLSessionDataDelegate {
     private var session: URLSession?
     private var streamTask: URLSessionDataTask?
     private var retryTask: Task<Void, Never>?
-    private var decoder = MultipartJPEGDecoder()
+    private var assembler = LiveFrameAssembler()
     private var generation = 0
     private var fpsStart = Date()
     private var fpsFrames = 0
@@ -27,7 +27,8 @@ final class LiveViewModel: NSObject, ObservableObject, URLSessionDataDelegate {
         generation += 1
         let current = generation
         status = "正在连接 Mac…"
-        decoder = MultipartJPEGDecoder()
+        image = nil
+        assembler = LiveFrameAssembler()
         fpsStart = Date()
         fpsFrames = 0
         do {
@@ -67,12 +68,12 @@ final class LiveViewModel: NSObject, ObservableObject, URLSessionDataDelegate {
                 return
             }
             let http = response as? HTTPURLResponse
-            let mime = response.mimeType ?? ""
-            guard http?.statusCode == 200, mime.hasPrefix("multipart/x-mixed-replace") else {
+            guard LiveStreamResponse.allows(mimeType: response.mimeType, statusCode: http?.statusCode ?? -1) else {
                 self.status = "Mac 没有提供有效的直播流，请检查 Hub 状态。"
                 completionHandler(.cancel)
                 return
             }
+            self.display(self.assembler.beginPart(mimeType: response.mimeType))
             completionHandler(.allow)
         }
     }
@@ -80,12 +81,7 @@ final class LiveViewModel: NSObject, ObservableObject, URLSessionDataDelegate {
     nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         Task { @MainActor in
             guard dataTask == self.streamTask else { return }
-            let frames = self.decoder.append(data)
-            guard let latest = frames.last, let image = UIImage(data: latest) else { return }
-            self.image = image
-            self.isConnected = true
-            self.status = "实时画面"
-            self.updateFrameRate()
+            self.display(self.assembler.append(data))
         }
     }
 
@@ -95,11 +91,19 @@ final class LiveViewModel: NSObject, ObservableObject, URLSessionDataDelegate {
             self.streamTask = nil
             self.isConnected = false
             self.framesPerSecond = 0
-            if self.image == nil || !self.status.contains("有效的直播流") {
+            if !self.status.contains("有效的直播流") {
                 self.status = error == nil ? "直播已暂停，正在重新连接…" : "连接中断，正在重新连接…"
             }
             self.scheduleRetry(self.generation)
         }
+    }
+
+    private func display(_ frames: [Data]) {
+        guard let latest = frames.last, let image = UIImage(data: latest) else { return }
+        self.image = image
+        self.isConnected = true
+        self.status = "实时画面"
+        self.updateFrameRate()
     }
 
     private func updateFrameRate() {

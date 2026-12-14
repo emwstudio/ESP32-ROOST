@@ -77,6 +77,7 @@ final class SnapshotStore: ObservableObject {
             isLoading = false
         } catch {
             guard current == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+            snapshot = nil
             errorMessage = (error as? APIError)?.errorDescription ?? "数据加载失败，请检查网络后重试。"
             hasLoaded = true
             isLoading = false

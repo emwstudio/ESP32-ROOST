@@ -113,6 +113,7 @@ struct VisitDetailView: View {
     @EnvironmentObject private var collection: CollectionStore
     let visit: Visit
     @State private var player: AVPlayer?
+    @State private var isPlaying = false
 
     var body: some View {
         ScrollView {
@@ -131,6 +132,24 @@ struct VisitDetailView: View {
                 .background(Color.black)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .accessibilityLabel("到访录像，包含现场录音")
+
+                Button {
+                    guard let player else { return }
+                    if isPlaying {
+                        player.pause()
+                    } else {
+                        player.play()
+                    }
+                    isPlaying.toggle()
+                } label: {
+                    Label(isPlaying ? "暂停录像" : "播放录像", systemImage: isPlaying ? "pause.fill" : "play.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(RoostTheme.sage)
+                .controlSize(.large)
+                .disabled(player == nil)
+                .accessibilityIdentifier("visit-play-toggle")
 
                 VStack(alignment: .leading, spacing: 9) {
                     Text(visit.speciesName)
@@ -213,9 +232,17 @@ struct VisitDetailView: View {
             guard let url = try? client.url(visit.recordingUrl) else { return }
             player = AVPlayer(url: url)
         }
+        .task(id: player) {
+            guard let item = player?.currentItem else { return }
+            for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime, object: item) {
+                isPlaying = false
+                await player?.seek(to: .zero)
+            }
+        }
         .onDisappear {
             player?.pause()
             player = nil
+            isPlaying = false
         }
     }
 }
