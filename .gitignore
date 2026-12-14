@@ -9,6 +9,7 @@ dependencies.lock
 third_party/
 data/
 .superpowers/
+.worktrees/
 .env
 .env.*
 !.env.example
