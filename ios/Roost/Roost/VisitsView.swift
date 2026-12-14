@@ -110,6 +110,7 @@ private struct RecordingThumbnail: View {
 
 struct VisitDetailView: View {
     @EnvironmentObject private var client: APIClient
+    @EnvironmentObject private var collection: CollectionStore
     let visit: Visit
     @State private var player: AVPlayer?
 
@@ -157,6 +158,26 @@ struct VisitDetailView: View {
                     Text("没有可靠标定时，不会通过视觉画面强行换算食量克数。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                if let species = visit.candidateSpecies {
+                    DetailSection(title: "我的图鉴") {
+                        let unlocked = collection.isUnlocked(species: species)
+                        Button {
+                            collection.unlock(species: species)
+                        } label: {
+                            Label(unlocked ? "已打卡，图鉴已点亮" : "打卡解锁候选鸟种", systemImage: unlocked ? "checkmark.seal.fill" : "plus")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(RoostTheme.sage)
+                        .controlSize(.large)
+                        .disabled(unlocked)
+                        .accessibilityIdentifier("visit-check-in")
+                        Text("只保存你的本机收集状态，不改变模型的鸟种分析或待复核状态。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 DetailSection(title: "模型观察") {

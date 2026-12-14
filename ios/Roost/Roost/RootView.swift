@@ -101,32 +101,6 @@ struct RoostEmptyView: View {
     }
 }
 
-struct CollectionView: View {
-    @EnvironmentObject private var client: APIClient
-    @ObservedObject var store: SnapshotStore
-
-    var body: some View {
-        NavigationStack {
-            SnapshotStateView(store: store) { snapshot in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Text("把见过的小鸟，收进图鉴。")
-                            .font(.title2.bold())
-                        Text("候选鸟种 \(snapshot.stats.candidateSpeciesCount) 种 · 打卡状态保存在当前 iPhone")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        RoostEmptyView(title: "从真实到访开始收集", message: "在录像详情中确认本次到访后打卡，对应候选鸟种会点亮。打卡不会改变模型的待复核状态。", symbol: "bird")
-                    }
-                    .padding(20)
-                }
-                .refreshable { await store.load(client) }
-            }
-            .background(RoostTheme.background)
-            .navigationTitle("鸟类图鉴")
-        }
-    }
-}
-
 enum RoostTheme {
     static let sage = Color(red: 0.23, green: 0.38, blue: 0.27)
     static let orange = Color(red: 0.61, green: 0.32, blue: 0.17)
