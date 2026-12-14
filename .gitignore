@@ -9,6 +9,7 @@ dependencies.lock
 third_party/
 data/
 .superpowers/
+.ios-build/
 .worktrees/
 .env
 .env.*
