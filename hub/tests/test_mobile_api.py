@@ -1,8 +1,10 @@
 import http.client
 import json
+import socket
 import sqlite3
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -40,6 +42,26 @@ def jpeg(path: Path, color: str) -> bytes:
         timeout=20,
     )
     return path.read_bytes()
+
+
+def mjpeg_client(port):
+    client = socket.create_connection(("127.0.0.1", port), timeout=3)
+    client.sendall(b"GET /api/v0.2/live.mjpeg HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    headers = b""
+    while b"\r\n\r\n" not in headers:
+        headers += client.recv(4096)
+    return client, headers
+
+
+def assert_connection_closed(client):
+    client.settimeout(2)
+    try:
+        while client.recv(65536):
+            pass
+    except (ConnectionResetError, BrokenPipeError):
+        return
+    except socket.timeout:
+        raise AssertionError("MJPEG client remained connected after server stop")
 
 
 class MobileAPITests(unittest.TestCase):
@@ -123,6 +145,42 @@ class MobileAPITests(unittest.TestCase):
             response, _ = self.request(path)
             self.assertEqual(response.status, 404)
 
+    def test_failed_model_segments_do_not_break_snapshot(self):
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "visit-two", "live/visit-one.mp4", "2026-12-14T02:34:21+00:00",
+                    "2026-12-14T02:34:24+00:00", 3.5, "珠颈斑鸠", "Spilopelia chinensis",
+                    "perching", "候选待复核", None, "unknown", "视觉不用于称重", "needs_review",
+                    "2026-12-14T02:34:28+00:00",
+                ),
+            )
+            connection.execute(
+                "INSERT INTO model_calls (visit_id, model, latency_seconds, usage_json, raw_json) VALUES (?, ?, ?, ?, ?)",
+                (
+                    "visit-two", "MiniCPM-V-4.7-35B-A3B", 2.1, "{}",
+                    json.dumps({"segments": [{"evidence": "第一次观察"}, {"evidence": None}, None, {"evidence": "第二次观察"}, None]}, ensure_ascii=False),
+                ),
+            )
+        response, body = self.request("/api/v0.2/snapshot")
+        self.assertEqual(response.status, 200)
+        visits = json.loads(body)["visits"]
+        self.assertEqual(visits[0]["id"], "visit-two")
+        self.assertEqual(visits[0]["evidence"], "第一次观察\n第二次观察")
+
+    def test_stop_disconnects_idle_mjpeg_client(self):
+        client, headers = mjpeg_client(self.port)
+        try:
+            self.assertIn(b"200", headers)
+            self.frame_source.publish(1000, b"\xff\xd8" + b"x" * (8 * 1024 * 1024) + b"\xff\xd9")
+            time.sleep(0.1)
+            self.server.stop()
+            assert_connection_closed(client)
+            self.assertFalse(self.server.thread.is_alive())
+        finally:
+            client.close()
+
     def test_mjpeg_frames_and_close_terminate_stream(self):
         first = jpeg(Path(self.temporary.name) / "first.jpg", "red")
         second = jpeg(Path(self.temporary.name) / "second.jpg", "blue")
@@ -179,6 +237,30 @@ class ServiceFrameTests(unittest.TestCase):
                 self.assertEqual(source_us, 1000)
                 self.assertEqual(published, image)
             finally:
+                service.stop()
+
+    def test_service_stop_disconnects_active_mjpeg_client(self):
+        with tempfile.TemporaryDirectory() as temporary, patch("roost.service.ModelBestClient"), patch("roost.service.MediaPipeline") as pipeline_type:
+            pipeline_type.return_value.ingest = None
+            pipeline_type.return_value.microphone = None
+            pipeline_type.return_value.stop.return_value = {}
+            (Path(temporary) / "live").mkdir()
+            service = RoostService("127.0.0.1", Path(temporary) / "live", database=Path(temporary) / "roost.db")
+            client = None
+            try:
+                service.mobile_api.host = "127.0.0.1"
+                service.mobile_api.port = 0
+                port = service.mobile_api.start()
+                client, headers = mjpeg_client(port)
+                self.assertIn(b"200", headers)
+                service.mobile_frame.publish(1000, b"\xff\xd8" + b"x" * (8 * 1024 * 1024) + b"\xff\xd9")
+                time.sleep(0.1)
+                service.stop()
+                assert_connection_closed(client)
+                self.assertFalse(service.mobile_api.thread.is_alive())
+            finally:
+                if client:
+                    client.close()
                 service.stop()
 
 

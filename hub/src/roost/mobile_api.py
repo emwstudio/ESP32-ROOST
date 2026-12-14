@@ -1,5 +1,6 @@
 import json
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -60,12 +61,20 @@ def _model_evidence(raw_json: str) -> str:
         return ""
     if isinstance(raw, dict):
         segments = raw.get("segments")
-        if isinstance(segments, list) and segments:
-            return str(segments[-1].get("evidence", ""))
+        if isinstance(segments, list):
+            return "\n".join(dict.fromkeys(
+                segment["evidence"].strip()
+                for segment in segments
+                if isinstance(segment, dict)
+                and isinstance(segment.get("evidence"), str)
+                and segment["evidence"].strip()
+            ))
         structured = raw.get("structured")
         if isinstance(structured, dict):
-            return str(structured.get("evidence", ""))
-        return str(raw.get("evidence", ""))
+            evidence = structured.get("evidence")
+            return evidence.strip() if isinstance(evidence, str) else ""
+        evidence = raw.get("evidence")
+        return evidence.strip() if isinstance(evidence, str) else ""
     return ""
 
 
@@ -78,6 +87,9 @@ class MobileAPIServer:
         self.port = port
         self.httpd = None
         self.thread = None
+        self.connections = set()
+        self.connections_lock = threading.Lock()
+        self.stopping = False
 
     def start(self) -> int:
         if self.thread and self.thread.is_alive():
@@ -89,6 +101,19 @@ class MobileAPIServer:
 
             def log_message(self, format, *args):
                 return
+
+            def setup(self):
+                super().setup()
+                self.connection.settimeout(10)
+                api.register_connection(self.connection)
+
+            def finish(self):
+                try:
+                    super().finish()
+                except OSError:
+                    pass
+                finally:
+                    api.unregister_connection(self.connection)
 
             def do_HEAD(self):
                 api._handle(self, body=False)
@@ -108,8 +133,29 @@ class MobileAPIServer:
         self.port = self.httpd.server_port
         return self.port
 
+    def register_connection(self, connection: socket.socket) -> None:
+        with self.connections_lock:
+            if self.stopping:
+                connection.shutdown(socket.SHUT_RDWR)
+                connection.close()
+            else:
+                self.connections.add(connection)
+
+    def unregister_connection(self, connection: socket.socket) -> None:
+        with self.connections_lock:
+            self.connections.discard(connection)
+
     def stop(self) -> None:
+        self.stopping = True
         self.frame_source.close()
+        with self.connections_lock:
+            connections = list(self.connections)
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            connection.close()
         if self.thread and self.thread.is_alive():
             self.httpd.shutdown()
             self.httpd.server_close()
@@ -247,5 +293,5 @@ class MobileAPIServer:
                 request.wfile.write(jpeg)
                 request.wfile.write(b"\r\n")
                 request.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
+        except OSError:
             pass

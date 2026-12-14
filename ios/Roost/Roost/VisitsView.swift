@@ -9,7 +9,18 @@ struct VisitsView: View {
         NavigationStack {
             SnapshotStateView(store: store) { snapshot in
                 if snapshot.visits.isEmpty {
-                    RoostEmptyView(title: "还没有到访录像", message: "有小鸟到访并完成分析后，真实片段会出现在这里。系统不会用测试视频填充记录。", symbol: "film")
+                    ScrollView {
+                        RoostEmptyView(
+                            title: "还没有到访录像",
+                            message: "有小鸟到访并完成分析后，真实片段会出现在这里。系统不会用测试视频填充记录。",
+                            symbol: "film",
+                            retryTitle: "重新加载"
+                        ) {
+                            Task { await store.load(client) }
+                        }
+                        .containerRelativeFrame(.vertical)
+                    }
+                    .refreshable { await store.load(client) }
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 14) {
