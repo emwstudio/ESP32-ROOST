@@ -69,13 +69,15 @@ private struct VisitCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
-                HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 5) {
                     Label(visit.behaviorName, systemImage: "bird")
+                        .fixedSize(horizontal: false, vertical: true)
                     Label(durationText(visit.durationSeconds), systemImage: "clock")
                 }
                 .font(.caption.weight(.medium))
                 .foregroundStyle(RoostTheme.sage)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
             Image(systemName: "play.circle.fill")
                 .font(.title2)
@@ -189,10 +191,15 @@ struct VisitDetailView: View {
                     Text(visit.speciesName)
                         .font(.title.bold())
                         .fixedSize(horizontal: false, vertical: true)
-                    if let latin = visit.speciesLatin, !latin.isEmpty {
+                    if visit.subjectNames == nil, let latin = visit.speciesLatin, !latin.isEmpty {
                         Text(latin)
                             .font(.subheadline.italic())
                             .foregroundStyle(.secondary)
+                    } else if visit.subjectNames != nil {
+                        Text("每只鸟的品种候选见直播状态卡；小白、小黑是按羽色命名的身份。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if visit.needsReview {
                         Label("这是模型候选，仍需人工复核，不代表已确认鸟种。", systemImage: "exclamationmark.circle")
