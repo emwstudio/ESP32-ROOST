@@ -64,7 +64,7 @@ struct AnalysisView: View {
     }
 }
 
-private struct MetricView: View {
+struct MetricView: View {
     let value: String
     let label: String
     let symbol: String
@@ -89,7 +89,7 @@ private struct MetricView: View {
     }
 }
 
-private struct DistributionBars: View {
+struct DistributionBars: View {
     let counts: [String: Int]
     let color: Color
 
@@ -124,7 +124,7 @@ private struct DistributionBars: View {
     }
 }
 
-private struct SummaryCard: View {
+struct SummaryCard: View {
     let summary: DailySummary
 
     var body: some View {

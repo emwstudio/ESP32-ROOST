@@ -127,12 +127,16 @@ final class LiveViewModel: NSObject, ObservableObject, URLSessionDataDelegate {
 
 struct LiveView: View {
     @ObservedObject var client: APIClient
+    @ObservedObject var store: SnapshotStore
     @StateObject private var model: LiveViewModel
     @State private var showingSettings = false
     @State private var showingFullScreen = false
 
-    init(client: APIClient) {
+    private var isCage: Bool { store.snapshot?.scene == "cage" }
+
+    init(client: APIClient, store: SnapshotStore) {
         self.client = client
+        self.store = store
         _model = StateObject(wrappedValue: LiveViewModel(client: client))
     }
 
@@ -142,9 +146,9 @@ struct LiveView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .bottom) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("阳台直播")
+                            Text(isCage ? "鸟笼直播" : "阳台直播")
                                 .font(.largeTitle.bold())
-                            Text("留一点时间，看看谁来吃饭。")
+                            Text(isCage ? "看看小白、小黑今天在做什么。" : "留一点时间，看看谁来吃饭。")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -198,6 +202,18 @@ struct LiveView: View {
                             }
                             .accessibilityLabel("全屏观看")
                             .padding(12)
+                        }
+                    }
+
+                    if isCage, let subjects = store.snapshot?.cageSubjects {
+                        VStack(alignment: .leading, spacing: 13) {
+                            Text("小白和小黑")
+                                .font(.title3.bold())
+                            HStack(alignment: .top, spacing: 12) {
+                                ForEach(subjects) { subject in
+                                    CageStatusCard(subject: subject)
+                                }
+                            }
                         }
                     }
 

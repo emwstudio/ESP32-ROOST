@@ -7,29 +7,35 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            LiveView(client: client)
+            LiveView(client: client, store: store)
                 .tabItem { Label("直播", systemImage: "video.fill") }
                 .tag(AppTab.live)
                 .accessibilityIdentifier("tab-live")
             VisitsView(store: store)
-                .tabItem { Label("录像", systemImage: "film") }
+                .tabItem { Label("动态", systemImage: "film") }
                 .tag(AppTab.visits)
                 .accessibilityIdentifier("tab-visits")
-            AnalysisView(store: store)
-                .tabItem { Label("分析", systemImage: "chart.bar.fill") }
-                .tag(AppTab.analysis)
-                .accessibilityIdentifier("tab-analysis")
-            CollectionView(store: store)
-                .tabItem { Label("图鉴", systemImage: "bird") }
-                .tag(AppTab.collection)
-                .accessibilityIdentifier("tab-collection")
+            Group {
+                if store.snapshot?.scene == "cage" {
+                    CageAnalysisView(store: store)
+                } else {
+                    AnalysisView(store: store)
+                }
+            }
+            .tabItem { Label("分析", systemImage: "chart.bar.fill") }
+            .tag(AppTab.analysis)
+            .accessibilityIdentifier("tab-analysis")
+            AchievementsView(store: store)
+                .tabItem { Label("成就", systemImage: "trophy.fill") }
+                .tag(AppTab.achievements)
+                .accessibilityIdentifier("tab-achievements")
         }
         .tint(RoostTheme.sage)
     }
 }
 
 private enum AppTab {
-    case live, visits, analysis, collection
+    case live, visits, analysis, achievements
 }
 
 struct SnapshotStateView<Content: View>: View {

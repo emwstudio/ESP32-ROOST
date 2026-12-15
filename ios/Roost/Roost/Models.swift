@@ -1,9 +1,86 @@
 import Foundation
 
 struct Snapshot: Decodable {
+    let scene: String
     let visits: [Visit]
     let summaries: [DailySummary]
     let stats: Statistics
+    let cageSubjects: [CageSubject]
+    let achievements: [Achievement]
+    let cageToday: [CageToday]
+
+    enum CodingKeys: String, CodingKey {
+        case scene, visits, summaries, stats, cageSubjects, achievements, cageToday
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        scene = try values.decodeIfPresent(String.self, forKey: .scene) ?? "balcony"
+        visits = try values.decode([Visit].self, forKey: .visits)
+        summaries = try values.decode([DailySummary].self, forKey: .summaries)
+        stats = try values.decode(Statistics.self, forKey: .stats)
+        cageSubjects = try values.decodeIfPresent([CageSubject].self, forKey: .cageSubjects) ?? []
+        achievements = try values.decodeIfPresent([Achievement].self, forKey: .achievements) ?? []
+        cageToday = try values.decodeIfPresent([CageToday].self, forKey: .cageToday) ?? []
+    }
+}
+
+struct BehaviorCounts: Decodable, Hashable {
+    let drinking: Int
+    let eating: Int
+}
+
+struct CageSubject: Decodable, Identifiable, Hashable {
+    let id: String
+    let displayName: String
+    let color: String
+    let speciesZh: String?
+    let speciesLatin: String?
+    let speciesConfidence: String?
+    let speciesEvidence: String?
+    let updatedAt: String?
+    let lastSeenAt: String?
+    let lastBehavior: String?
+    let lastEvidence: String?
+    let lastUncertainty: String?
+    let todayCounts: BehaviorCounts
+    let totalCounts: BehaviorCounts
+
+    var speciesLabel: String {
+        guard let speciesZh, !speciesZh.isEmpty else { return "品种待确认" }
+        return speciesConfidence == "high" ? "品种候选·\(speciesZh)" : "低置信度·\(speciesZh)"
+    }
+}
+
+struct Achievement: Decodable, Identifiable, Hashable {
+    let id: String
+    let subjectId: String
+    let behavior: String
+    let threshold: Int
+    let count: Int
+    let unlockedAt: String?
+    let sourceEventId: String?
+
+    var isUnlocked: Bool { unlockedAt != nil }
+    var progress: Double { min(1, max(0, Double(count) / Double(threshold))) }
+    var symbol: String { behavior == "drinking" ? "drop.fill" : "fork.knife" }
+}
+
+struct CageToday: Decodable, Identifiable, Hashable {
+    let subjectId: String
+    let drinking: Int
+    let eating: Int
+    let hours: [HourlyCount]
+
+    var id: String { subjectId }
+    var total: Int { drinking + eating }
+}
+
+struct HourlyCount: Decodable, Identifiable, Hashable {
+    let hour: Int
+    let count: Int
+
+    var id: Int { hour }
 }
 
 struct Visit: Decodable, Identifiable, Hashable {
@@ -24,7 +101,9 @@ struct Visit: Decodable, Identifiable, Hashable {
     let model: String?
     let latencySeconds: Double?
     let evidence: String
-    let recordingUrl: String
+    let recordingUrl: String?
+    let subjectIds: [String]?
+    let subjectNames: [String]?
 
     var candidateSpecies: String? {
         guard let name = speciesZh?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
@@ -32,6 +111,9 @@ struct Visit: Decodable, Identifiable, Hashable {
     }
 
     var speciesName: String {
+        if let subjectNames {
+            return subjectNames.isEmpty ? "身份待确认的小鸟" : subjectNames.joined(separator: "、")
+        }
         guard let candidateSpecies else { return "待确认鸟种" }
         return needsReview ? "待复核·\(candidateSpecies)" : candidateSpecies
     }
@@ -40,9 +122,7 @@ struct Visit: Decodable, Identifiable, Hashable {
         status == "needs_review" || !(uncertainty ?? "").isEmpty
     }
 
-    var behaviorName: String {
-        ["eating": "进食", "preening": "梳毛", "perching": "停留", "alert": "警戒", "other": "活动", "unknown": "待确认"][behavior] ?? behavior
-    }
+    var behaviorName: String { RoostBehavior.name(behavior) }
 
     var arrivalText: String { RoostDates.display(startedAt) }
     var departureText: String { RoostDates.display(endedAt) }
@@ -71,6 +151,16 @@ enum RoostDates {
         return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
     }
 
+    static func relative(_ value: String?, now: Date = Date()) -> String {
+        guard let value, let date = date(value) else { return "等待清晰画面" }
+        let elapsed = now.timeIntervalSince(date)
+        if elapsed < 0 { return display(value) }
+        if elapsed < 60 { return "刚刚" }
+        if elapsed < 3600 { return "\(Int(elapsed / 60)) 分钟前" }
+        if elapsed < 86400 { return "\(Int(elapsed / 3600)) 小时前" }
+        return display(value)
+    }
+
     static func display(_ value: String) -> String {
         guard let date = date(value) else { return value }
         let formatter = DateFormatter()
@@ -80,8 +170,21 @@ enum RoostDates {
     }
 }
 
+enum RoostBehavior {
+    static func name(_ behavior: String) -> String {
+        let names = [
+            "drinking": "饮水", "eating": "进食", "preening": "梳毛",
+            "perching": "停留", "alert": "警戒", "other": "活动", "unknown": "待确认",
+        ]
+        if behavior.isEmpty { return "尚无行为记录" }
+        return behavior.split(separator: ",").map {
+            names[String($0)] ?? String($0)
+        }.joined(separator: "、")
+    }
+}
+
 func behaviorName(_ behavior: String) -> String {
-    ["eating": "进食", "preening": "梳毛", "perching": "停留", "alert": "警戒", "other": "活动", "unknown": "待确认"][behavior] ?? behavior
+    RoostBehavior.name(behavior)
 }
 
 func durationText(_ seconds: Double) -> String {
