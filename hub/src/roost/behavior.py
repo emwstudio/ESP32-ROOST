@@ -9,6 +9,7 @@ from .modelbest import ModelBestClient, ModelBestError, ModelResponse
 
 class Behavior(str, Enum):
     EATING = "eating"
+    DRINKING = "drinking"
     PREENING = "preening"
     PERCHING = "perching"
     ALERT = "alert"
