@@ -86,7 +86,7 @@ class RoostService:
         self.caffeinate_process: Optional[subprocess.Popen] = None
         if self.media.ingest:
             self.media.ingest.clock_offsets = self.latency.offsets
-        self.motion = MotionDetector()
+        self.motion = MotionDetector(max_event_seconds=60 if self.scene == "cage" else None)
         self.client = ModelBestClient()
         self.storage = Storage(database)
         self.database = database
