@@ -10,7 +10,7 @@ private func require(_ condition: @autoclosure () -> Bool, _ message: String) {
 @main
 struct CollectionChecks {
     static func main() {
-        let suite = "com.roost.ios.collection-tests"
+        let suite = "com.emwstudio.roost.collection-tests"
         guard let defaults = UserDefaults(suiteName: suite) else {
             FileHandle.standardError.write(Data("FAIL: cannot create isolated defaults\n".utf8))
             exit(1)

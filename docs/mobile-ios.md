@@ -14,7 +14,7 @@
 ## 连接 Mac
 
 1. 启动 0.2.0 或兼容版本的 Hub，确保手机与 Mac 在同一个可互通的 Wi-Fi 下。
-2. 用 Xcode 打开 `ios/Roost/Roost.xcodeproj`，选择模拟器或自己的 iPhone 运行。实体设备的签名由使用者在 Xcode 中配置。
+2. 用 Xcode 打开 `ios/Roost/Roost.xcodeproj`，选择模拟器或自己的 iPhone 运行。实体设备的签名由使用者在 Xcode 中配置。当前 Bundle ID 为 `com.emwstudio.roost`；最初生成的 `com.roost.ios` 在本机签名时无法注册，已改为项目自己的标识。
 3. 打开“直播 → 连接设置”，输入 `Mac-IP:8765`，例如 `192.168.2.27:8765`。省略端口时使用 8765，也可填写完整的 `http://` 地址。
 4. 点击“保存并连接”。地址持久化保存，错误地址会提示，连接失败可以重试。
 
