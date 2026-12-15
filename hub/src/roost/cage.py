@@ -38,7 +38,15 @@ drinking 只用于喙接触水或随后有明确吞咽证据；eating 只用于�
 靠近碗、低头、张嘴、食物减少或水面变化不能单独算饮水或进食，使用 other 或 unknown。
 visible 不为 true 时不要归到小白或小黑；羽色不确定时 color=unknown，不要猜。
 品种与羽色身份分开判断，细节不足时品种为 null，confidence 不得为 high。
+species_zh 和 species_latin 不知道时必须使用 JSON null，不能输出字符串 unknown。
 不估计饮水毫升数、小米克数，不诊断健康或疾病。"""
+
+
+def _optional_species(value: Any) -> Optional[str]:
+    text = _optional_text(value)
+    if text is None or text.casefold() in {"unknown", "null", "n/a", "未知", "不确定"}:
+        return None
+    return text
 
 
 class SpeciesConfidence(str, Enum):
@@ -116,8 +124,8 @@ def cage_observation_from_response(response: ModelResponse) -> CageObservation:
                 visible=True,
                 color=color if color in {"white", "black", "unknown"} else "unknown",
                 behavior=_enum_value(Behavior, item.get("behavior")),
-                species_zh=_optional_text(item.get("species_zh")),
-                species_latin=_optional_text(item.get("species_latin")),
+                species_zh=_optional_species(item.get("species_zh")),
+                species_latin=_optional_species(item.get("species_latin")),
                 confidence=_enum_value(SpeciesConfidence, item.get("confidence")),
                 evidence=_text(item.get("evidence")),
                 uncertainty=_text(item.get("uncertainty")),

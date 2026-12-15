@@ -20,6 +20,8 @@
     <string>/Users/emwstudio/esp32/esp32-roost</string>
     <key>EnvironmentVariables</key>
     <dict>
+        <key>ROOST_SCENE</key>
+        <string>cage</string>
         <key>PYTHONPATH</key>
         <string>/Users/emwstudio/esp32/esp32-roost/hub/src</string>
         <key>PATH</key>

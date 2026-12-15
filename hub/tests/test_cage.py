@@ -70,6 +70,13 @@ class CageParserTests(unittest.TestCase):
         self.assertEqual(observation.usage, {"total_tokens": 100})
         self.assertEqual(observation.to_dict()["birds"][0]["behavior"], "drinking")
 
+    def test_unknown_species_placeholder_is_not_a_species(self):
+        for placeholder in ("unknown", "Unknown", "未知", "不确定", "null", "N/A"):
+            with self.subTest(placeholder=placeholder):
+                observation = cage_observation_from_response(response({"birds": [bird(species_zh=placeholder, species_latin=placeholder)]}))
+                self.assertIsNone(observation.birds[0].species_zh)
+                self.assertIsNone(observation.birds[0].species_latin)
+
     def test_only_explicit_eating_or_drinking_is_reviewable(self):
         for behavior in ("perching", "preening", "unknown"):
             with self.subTest(behavior=behavior):
