@@ -9,8 +9,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from roost.behavior import Behavior
+from roost.cage import CageBirdObservation, CageObservation, SpeciesConfidence, primary_cage_observation
 from roost.mobile_api import LatestFrame, MobileAPIServer
 from roost.service import RoostService
+from roost.storage import Storage
 
 
 SCHEMA = """
@@ -215,6 +218,99 @@ class MobileAPITests(unittest.TestCase):
         connection.close()
         self.server.stop()
         self.assertFalse(self.server.thread.is_alive())
+
+
+class CageMobileAPITests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        root = Path(self.temporary.name)
+        self.record_dir = root / "live"
+        self.record_dir.mkdir()
+        self.storage = Storage(root / "roost.db")
+        self.server = MobileAPIServer(root / "roost.db", self.record_dir, LatestFrame(), host="127.0.0.1", port=0, scene="cage")
+        self.port = self.server.start()
+
+    def tearDown(self):
+        self.server.stop()
+        self.storage.close()
+        self.temporary.cleanup()
+
+    def request(self, path, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        connection.request("GET", path, headers=headers or {})
+        response = connection.getresponse()
+        body = response.read()
+        connection.close()
+        return response, body
+
+    @staticmethod
+    def observation():
+        def bird(color, behavior):
+            return CageBirdObservation(
+                True, color, behavior, "白文鸟（候选）" if color == "white" else None,
+                None, SpeciesConfidence.LOW, "清楚可见的饮水或啄食", "品种待复核",
+            )
+        return CageObservation(
+            [bird("white", Behavior.DRINKING), bird("black", Behavior.EATING)],
+            "局部遮挡", "test-vision", 0.1,
+        )
+
+    def record_event(self, clip_exists):
+        event = self.observation()
+        self.storage.record_cage_observations("event-1", event, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00")
+        path = self.record_dir / "event-1.mp4"
+        if clip_exists:
+            path.write_bytes(b"0123456789")
+        self.storage.record_visit(
+            "event-1", path, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00", 8,
+            primary_cage_observation([event]),
+        )
+        self.storage.attach_cage_recording("event-1", path)
+
+    def test_empty_cage_has_two_zero_subjects_and_twenty_locked_achievements(self):
+        response, body = self.request("/api/v0.2/health")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(body)["scene"], "cage")
+        response, body = self.request("/api/v0.2/snapshot")
+        snapshot = json.loads(body)
+        self.assertEqual(snapshot["scene"], "cage")
+        self.assertEqual([subject["display_name"] for subject in snapshot["cage_subjects"]], ["小白", "小黑"])
+        self.assertTrue(all(subject["today_counts"] == {"drinking": 0, "eating": 0} for subject in snapshot["cage_subjects"]))
+        self.assertEqual(len(snapshot["achievements"]), 20)
+        self.assertTrue(all(item["unlocked_at"] is None for item in snapshot["achievements"]))
+        self.assertEqual(snapshot["visits"], [])
+
+    def test_snapshot_only_links_existing_video_and_preserves_two_subjects(self):
+        self.record_event(clip_exists=False)
+        _, body = self.request("/api/v0.2/snapshot")
+        visit = json.loads(body)["visits"][0]
+        self.assertIsNone(visit["recording_url"])
+        self.assertEqual(visit["subject_names"], ["小白", "小黑"])
+        response, _ = self.request("/api/v0.2/recordings/event-1.mp4")
+        self.assertEqual(response.status, 404)
+
+        (self.record_dir / "event-1.mp4").write_bytes(b"0123456789")
+        _, body = self.request("/api/v0.2/snapshot")
+        snapshot = json.loads(body)
+        self.assertEqual(len(snapshot["visits"]), 1)
+        self.assertEqual(snapshot["visits"][0]["recording_url"], "/api/v0.2/recordings/event-1.mp4")
+        response, body = self.request(snapshot["visits"][0]["recording_url"], {"Range": "bytes=2-5"})
+        self.assertEqual(response.status, 206)
+        self.assertEqual(body, b"2345")
+
+    def test_api_achievement_499_500_boundary(self):
+        event = self.observation()
+        for index in range(499):
+            self.storage.record_cage_observations(f"water-{index}", event, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00")
+        _, body = self.request("/api/v0.2/snapshot")
+        milestone = next(item for item in json.loads(body)["achievements"] if item["subject_id"] == "xiaobai" and item["behavior"] == "drinking" and item["threshold"] == 500)
+        self.assertEqual(milestone["count"], 499)
+        self.assertIsNone(milestone["unlocked_at"])
+        self.storage.record_cage_observations("water-499", event, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00")
+        _, body = self.request("/api/v0.2/snapshot")
+        milestone = next(item for item in json.loads(body)["achievements"] if item["subject_id"] == "xiaobai" and item["behavior"] == "drinking" and item["threshold"] == 500)
+        self.assertEqual(milestone["count"], 500)
+        self.assertIsNotNone(milestone["unlocked_at"])
 
 
 class ServiceFrameTests(unittest.TestCase):

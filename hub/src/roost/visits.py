@@ -51,7 +51,31 @@ def analyze_clip(
     return visit_id
 
 
-def generate_daily_summary(client: ModelBestClient, storage: Storage) -> str:
+def generate_daily_summary(client: ModelBestClient, storage: Storage, *, scene: str = "balcony") -> str:
+    if scene == "cage":
+        records = storage.cage_behavior_records()
+        if not records:
+            content = "今天还没有确认小白或小黑的饮水、进食事件。现有数据不足以判断身体状况，继续观察。"
+            storage.record_summary(datetime.now().date().isoformat(), content, "local-empty")
+            return content
+        snapshot = storage.cage_snapshot()
+        statistics = [{
+            "display_name": subject["display_name"],
+            "today_counts": subject["today_counts"],
+            "total_counts": subject["total_counts"],
+            "last_seen_at": subject["last_seen_at"],
+            "last_behavior": subject["last_behavior"],
+        } for subject in snapshot["cage_subjects"]]
+        prompt = (
+            "根据这些鸟笼内两只宠物鸟的真实行为记录生成不超过120字的中文日报。"
+            "分别说明小白和小黑的可见饮水、进食事件；一次是一趟活动中的一种行为，属于保守下限，"
+            "不是每一口水或每一粒小米。不得补充摄入量、医疗诊断或记录之外的行为。"
+            "数据不足或遮挡必须保留。记录：" + json.dumps(records, ensure_ascii=False)
+            + "；统计：" + json.dumps(statistics, ensure_ascii=False)
+        )
+        response = client.chat_text(prompt, max_tokens=300)
+        storage.record_summary(datetime.now().date().isoformat(), response.content, TEXT_MODEL)
+        return response.content
     records = storage.visits()
     prompt = (
         "根据这些结构化喂鸟器观察记录生成不超过100字的中文日报。"

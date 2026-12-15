@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
+from .storage import Storage
+
 
 class LatestFrame:
     def __init__(self) -> None:
@@ -79,7 +81,10 @@ def _model_evidence(raw_json: str) -> str:
 
 
 class MobileAPIServer:
-    def __init__(self, database: Path, record_dir: Path, frame_source: LatestFrame, host: str = "0.0.0.0", port: int = 8765) -> None:
+    def __init__(self, database: Path, record_dir: Path, frame_source: LatestFrame, host: str = "0.0.0.0", port: int = 8765, scene: str = "balcony") -> None:
+        if scene not in {"balcony", "cage"}:
+            raise ValueError("Scene must be balcony or cage")
+        self.scene = scene
         self.database = Path(database)
         self.record_dir = Path(record_dir).resolve()
         self.frame_source = frame_source
@@ -164,7 +169,7 @@ class MobileAPIServer:
     def _handle(self, request: BaseHTTPRequestHandler, body: bool) -> None:
         path = urlsplit(request.path).path
         if path == "/api/v0.2/health":
-            self._json(request, {"ok": True, "version": "0.2.0", "stream": self.frame_source.health()})
+            self._json(request, {"ok": True, "version": "0.2.0", "scene": self.scene, "stream": self.frame_source.health()})
         elif path == "/api/v0.2/snapshot":
             self._json(request, self._snapshot())
         elif path == "/api/v0.2/live.mjpeg" and body:
@@ -204,13 +209,37 @@ class MobileAPIServer:
             species_counts = dict(connection.execute(
                 "SELECT species_zh, COUNT(*) FROM visits WHERE species_zh IS NOT NULL AND species_zh != '' GROUP BY species_zh"
             ).fetchall())
+        subjects_by_event = {}
+        cage = {"cage_subjects": [], "achievements": [], "cage_today": []}
+        if self.scene == "cage":
+            storage = Storage(self.database)
+            try:
+                cage = storage.cage_snapshot()
+                with storage.lock:
+                    rows = storage.connection.execute(
+                        """SELECT DISTINCT o.event_id, o.subject_id, s.display_name
+                           FROM bird_observations o JOIN subjects s ON s.id = o.subject_id
+                           WHERE o.behavior IN ('drinking', 'eating') AND o.clip_path IS NOT NULL
+                           ORDER BY o.subject_id"""
+                    ).fetchall()
+                for event_id, subject_id, display_name in rows:
+                    subjects = subjects_by_event.setdefault(event_id, {"subject_ids": [], "subject_names": []})
+                    if subject_id not in subjects["subject_ids"]:
+                        subjects["subject_ids"].append(subject_id)
+                        subjects["subject_names"].append(display_name)
+            finally:
+                storage.close()
         for visit in visits:
             visit["evidence"] = _model_evidence(visit.pop("raw_json", ""))
-            visit["recording_url"] = f"/api/v0.2/recordings/{visit['id']}.mp4"
+            available = self._recording_path(visit["id"]) is not None
+            visit["recording_url"] = f"/api/v0.2/recordings/{visit['id']}.mp4" if available else None
+            visit.update(subjects_by_event.get(visit["id"], {"subject_ids": [], "subject_names": []}))
         return {
+            "scene": self.scene,
             "visits": visits,
             "summaries": summaries,
             "stats": {**stats, "behavior_counts": behavior_counts, "species_counts": species_counts},
+            **cage,
         }
 
     def _recording_path(self, visit_id: str) -> Optional[Path]:

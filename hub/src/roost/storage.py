@@ -308,6 +308,19 @@ class Storage:
             } for subject in subjects]
             return {"cage_subjects": subjects, "achievements": achievements, "cage_today": cage_today}
 
+    def cage_behavior_records(self) -> list:
+        with self.lock:
+            rows = self.connection.execute(
+                """SELECT o.event_id, o.subject_id, s.display_name, o.behavior,
+                   o.started_at, o.ended_at, o.evidence, o.uncertainty, o.clip_path
+                   FROM bird_observations o JOIN subjects s ON s.id = o.subject_id
+                   WHERE o.behavior IN (?, ?) AND date(o.started_at, 'localtime') = date('now', 'localtime')
+                   ORDER BY o.started_at DESC LIMIT 200""",
+                CAGE_BEHAVIORS,
+            ).fetchall()
+        columns = ["event_id", "subject_id", "display_name", "behavior", "started_at", "ended_at", "evidence", "uncertainty", "clip_path"]
+        return [dict(zip(columns, row)) for row in rows]
+
     def record_summary(self, summary_date: str, content: str, model: str) -> None:
         with self.lock, self.connection:
             self.connection.execute(
