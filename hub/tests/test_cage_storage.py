@@ -140,12 +140,31 @@ class CageStorageTests(unittest.TestCase):
 
     def test_schema_upgrade_preserves_existing_visit(self):
         with self.storage.lock:
-            self.storage.connection.execute("INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+            self.storage.connection.execute("INSERT INTO visits (id, clip_path, started_at, ended_at, duration_seconds, species_zh, species_latin, behavior, uncertainty, estimated_food_g, food_amount_level, estimate_basis, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
                 "old-real", "live/old-real.mp4", TIME, END, 8, "珠颈斑鸠", None,
                 "perching", "待复核", None, "unknown", "不估算", "needs_review", TIME,
             ))
         self.assertEqual(self.storage.visits()[0]["id"], "old-real")
+        with self.storage.lock:
+            scene = self.storage.connection.execute("SELECT scene FROM visits WHERE id = 'old-real'").fetchone()[0]
+        self.assertEqual(scene, "balcony")
         self.assertEqual(self.subject("xiaobai")["total_counts"]["drinking"], 0)
+
+    def test_later_presence_in_same_event_updates_visibility_without_adding_counts(self):
+        self.storage.record_cage_observations("long-event", observation(bird(behavior=Behavior.PERCHING)), TIME, END)
+        self.storage.record_cage_observations("long-event", observation(bird(behavior=Behavior.PERCHING, evidence="二十分钟后仍停在栖杆上")), TIME.replace("08:00", "08:20"), END.replace("08:00", "08:20"))
+        subject = self.subject("xiaobai")
+        self.assertEqual(subject["last_seen_at"], "2026-12-15T08:20:00+00:00")
+        self.assertEqual(subject["last_evidence"], "二十分钟后仍停在栖杆上")
+        self.assertEqual(subject["total_counts"], {"drinking": 0, "eating": 0})
+
+    def test_readonly_storage_does_not_initialize_schema(self):
+        readonly = Storage.readonly(self.storage.path)
+        try:
+            self.assertEqual(readonly.connection.execute("PRAGMA query_only").fetchone()[0], 1)
+            self.assertEqual(len(readonly.cage_snapshot()["achievements"]), 20)
+        finally:
+            readonly.close()
 
 
 if __name__ == "__main__":

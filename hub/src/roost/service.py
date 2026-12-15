@@ -555,8 +555,7 @@ class RoostService:
             self.record("cage_analysis", candidate_id=candidate_id, visit_id=visit_id, observation=observation.to_dict(), achievements=unlocked)
             if not self.event_only and has_reviewable_behavior([observation]):
                 primary = primary_cage_observation([observation])
-                self.storage.record_visit(event_id, video, started_at, ended_at, candidate.duration_seconds, primary)
-                self.storage.attach_cage_recording(event_id, video)
+                self.storage.record_visit(event_id, video, started_at, ended_at, candidate.duration_seconds, primary, scene=self.scene, cage_event_id=event_id)
             return observation
         except Exception as exc:
             self.record("analysis_error", candidate_id=candidate_id, stage="cage_candidate", error=str(exc))
@@ -658,6 +657,7 @@ class RoostService:
         output = self.record_dir / f"{visit_id}.mp4"
         temporary = self.candidates_dir / f"{visit_id}.publish.mp4"
         published = False
+        saved = False
         try:
             observations = [job.result() for job in jobs]
             primary = primary_cage_observation(observations)
@@ -679,9 +679,9 @@ class RoostService:
                 visit_id, output,
                 datetime.fromtimestamp(started_at, timezone.utc).isoformat(),
                 datetime.fromtimestamp(candidate.ended_at, timezone.utc).isoformat(),
-                duration, primary,
+                duration, primary, scene=self.scene, cage_event_id=visit_id,
             )
-            self.storage.attach_cage_recording(visit_id, output)
+            saved = True
             subjects = sorted({
                 bird.subject_id
                 for observation in observations if observation is not None
@@ -689,7 +689,10 @@ class RoostService:
                 if bird.actionable and bird.subject_id
             })
             names = {"xiaobai": "小白", "xiaohei": "小黑"}
-            self.send_bird_alert(visit_id, replace(primary, species_zh="、".join(names[subject] for subject in subjects) or None))
+            try:
+                self.send_bird_alert(visit_id, replace(primary, species_zh="、".join(names[subject] for subject in subjects) or None))
+            except Exception as exc:
+                self.record("speech_error", visit_id=visit_id, error=str(exc))
             self.record(
                 "cage_visit_saved", visit_id=visit_id, clip=str(output),
                 duration_seconds=duration, subject_ids=subjects,
@@ -698,7 +701,7 @@ class RoostService:
         except Exception as exc:
             temporary.unlink(missing_ok=True)
             error_clip = output
-            if published:
+            if published and not saved:
                 error_clip = self.candidates_dir / f"{visit_id}.unindexed.mp4"
                 if output.exists():
                     os.replace(output, error_clip)

@@ -48,7 +48,7 @@ struct Visit: Identifiable, Hashable {
     }
     var date: Date? { RoostDates.date(endedAt) }
     var behaviorName: String {
-        ["eating": "进食", "preening": "梳毛", "perching": "停留", "alert": "警戒", "other": "活动", "unknown": "待确认"][behavior] ?? behavior
+        ["drinking": "饮水", "eating": "进食", "preening": "梳毛", "perching": "停留", "alert": "警戒", "other": "活动", "unknown": "待确认"][behavior] ?? behavior
     }
 }
 

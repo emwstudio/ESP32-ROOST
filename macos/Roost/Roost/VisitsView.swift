@@ -79,6 +79,17 @@ func readableEvidence(_ raw: String?) -> String {
           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return raw ?? "没有额外证据。" }
     if let structured = object["structured"] as? [String: Any], let evidence = structured["evidence"] as? String { return evidence }
     if let evidence = object["evidence"] as? String { return evidence }
+    if let segments = object["segments"] as? [[String: Any]] {
+        var seen = Set<String>()
+        let evidence = segments.flatMap { segment -> [String] in
+            var values = (segment["evidence"] as? String).map { [$0] } ?? []
+            if let birds = segment["birds"] as? [[String: Any]] {
+                values.append(contentsOf: birds.compactMap { $0["evidence"] as? String })
+            }
+            return values.filter { !$0.isEmpty && seen.insert($0).inserted }
+        }
+        if !evidence.isEmpty { return evidence.joined(separator: "\n") }
+    }
     if let choices = object["choices"] as? [[String: Any]],
        let message = choices.first?["message"] as? [String: Any],
        let content = message["content"] as? String { return readableEvidence(content) }

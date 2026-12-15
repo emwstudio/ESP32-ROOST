@@ -110,9 +110,19 @@ private struct RecordingThumbnail: View {
             generator.appliesPreferredTrackTransform = true
             generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
             generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
-            let generated = await Task.detached(priority: .utility) {
-                try? generator.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil)
-            }.value
+            let generated = await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<CGImage?, Never>) in
+                    guard !Task.isCancelled else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: CMTime(seconds: 0.1, preferredTimescale: 600))]) { _, image, _, _, _ in
+                        continuation.resume(returning: image)
+                    }
+                }
+            } onCancel: {
+                generator.cancelAllCGImageGeneration()
+            }
             guard !Task.isCancelled, let generated else { return }
             image = UIImage(cgImage: generated)
         }

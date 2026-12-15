@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from roost.cage import CageBirdObservation, CageObservation, SpeciesConfidence
+from roost.cage import CageBirdObservation, CageObservation, SpeciesConfidence, primary_cage_observation
 from roost.behavior import Behavior
 from roost.modelbest import ModelResponse
 from roost.service import RoostService
@@ -153,6 +153,27 @@ class CageServiceTests(unittest.TestCase):
         self.assertTrue(buffer.closed)
         self.assertTrue(audio.closed)
 
+    def test_alert_failure_does_not_unpublish_saved_recording(self):
+        self.alert.side_effect = RuntimeError("display offline")
+        buffer, audio = self.finish([observation(bird())])
+        self.assertTrue((self.service.record_dir / "event-1.mp4").is_file())
+        self.assertEqual(len(self.service.storage.visits()), 1)
+        with self.service.storage.lock:
+            clip = self.service.storage.connection.execute("SELECT clip_path FROM bird_observations WHERE event_id = 'event-1' AND behavior = 'drinking'").fetchone()[0]
+        self.assertEqual(clip, "live/event-1.mp4")
+        self.assertTrue(buffer.closed)
+        self.assertTrue(audio.closed)
+
+    def test_attach_failure_rolls_back_visit_index(self):
+        with patch.object(self.service.storage, "_attach_cage_recording", side_effect=RuntimeError("attach failed")):
+            buffer, audio = self.finish([observation(bird())])
+        self.assertEqual(self.service.storage.visits(), [])
+        self.assertFalse((self.service.record_dir / "event-1.mp4").exists())
+        self.assertTrue((self.service.candidates_dir / "event-1.unindexed.mp4").is_file())
+        self.alert.assert_not_called()
+        self.assertTrue(buffer.closed)
+        self.assertTrue(audio.closed)
+
     def test_model_failure_does_not_create_behavior_or_video(self):
         buffer, audio = self.finish([None])
         self.assertEqual(self.service.storage.visits(), [])
@@ -183,7 +204,7 @@ class CageServiceTests(unittest.TestCase):
         self.service.storage.record_cage_observations("cage-real", observation(bird()), TIME, END)
         with self.service.storage.lock, self.service.storage.connection:
             self.service.storage.connection.execute(
-                "INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO visits (id, clip_path, started_at, ended_at, duration_seconds, species_zh, species_latin, behavior, uncertainty, estimated_food_g, food_amount_level, estimate_basis, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 ("balcony-old", "live/balcony-old.mp4", TIME, END, 8, "阳台旧鸟", None,
                  "perching", "待复核", None, "unknown", "不估算", "needs_review", TIME),
             )
@@ -198,6 +219,22 @@ class CageServiceTests(unittest.TestCase):
         self.assertIn("小白", client.prompt)
         self.assertIn("drinking", client.prompt)
         self.assertNotIn("阳台旧鸟", client.prompt)
+
+    def test_balcony_daily_summary_excludes_cage_visits(self):
+        cage = observation(bird())
+        self.service.storage.record_visit(
+            "cage-event", Path(self.temporary.name) / "cage-event.mp4", TIME, END, 8,
+            primary_cage_observation([cage]), scene="cage", cage_event_id="cage-event",
+        )
+
+        class TextClient:
+            def chat_text(self, prompt, max_tokens):
+                self.prompt = prompt
+                return ModelResponse("MiniCPM5-15B-A2.5B", 0.1, {"choices": [{"message": {"content": "阳台日报"}}]})
+
+        client = TextClient()
+        generate_daily_summary(client, self.service.storage, scene="balcony")
+        self.assertNotIn("白文鸟", client.prompt)
 
 
 if __name__ == "__main__":

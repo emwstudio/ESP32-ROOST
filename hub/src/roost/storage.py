@@ -42,7 +42,8 @@ class Storage:
                 food_amount_level TEXT,
                 estimate_basis TEXT,
                 status TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                scene TEXT NOT NULL DEFAULT 'balcony'
             );
             CREATE TABLE IF NOT EXISTS model_calls (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,7 +59,8 @@ class Storage:
                 summary_date TEXT NOT NULL,
                 content TEXT NOT NULL,
                 model TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                scene TEXT NOT NULL DEFAULT 'balcony'
             );
             CREATE TABLE IF NOT EXISTS subjects (
                 id TEXT PRIMARY KEY,
@@ -99,11 +101,26 @@ class Storage:
             );
             """
         )
+        for table in ("visits", "daily_summaries"):
+            columns = {row[1] for row in self.connection.execute(f"PRAGMA table_info({table})")}
+            if "scene" not in columns:
+                self.connection.execute(f"ALTER TABLE {table} ADD COLUMN scene TEXT NOT NULL DEFAULT 'balcony'")
         self.connection.executemany(
             "INSERT OR IGNORE INTO subjects (id, display_name, color) VALUES (?, ?, ?)",
             [("xiaobai", "小白", "white"), ("xiaohei", "小黑", "black")],
         )
         self.connection.commit()
+
+    @classmethod
+    def readonly(cls, path: Path):
+        instance = cls.__new__(cls)
+        instance.path = Path(path)
+        instance.connection = sqlite3.connect(
+            instance.path.resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False,
+        )
+        instance.lock = threading.RLock()
+        instance.connection.execute("PRAGMA query_only = ON")
+        return instance
 
     def record_visit(
         self,
@@ -113,7 +130,12 @@ class Storage:
         ended_at: str,
         duration_seconds: float,
         observation: BehaviorObservation,
+        *,
+        scene: str = "balcony",
+        cage_event_id: Optional[str] = None,
     ) -> None:
+        if scene not in {"balcony", "cage"}:
+            raise ValueError("Unknown observation scene")
         status = "needs_review" if observation.uncertainty else "analyzed"
         try:
             stored_path = clip_path.resolve().relative_to(self.path.parent.resolve())
@@ -125,8 +147,8 @@ class Storage:
                 INSERT INTO visits (
                     id, clip_path, started_at, ended_at, duration_seconds,
                     species_zh, species_latin, behavior, uncertainty,
-                    estimated_food_g, food_amount_level, estimate_basis, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    estimated_food_g, food_amount_level, estimate_basis, status, created_at, scene
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     visit_id,
@@ -143,6 +165,7 @@ class Storage:
                     observation.estimate_basis,
                     status,
                     datetime.now(timezone.utc).isoformat(),
+                    scene,
                 ),
             )
             self.connection.execute(
@@ -155,6 +178,8 @@ class Storage:
                     json.dumps(observation.raw_response, ensure_ascii=False),
                 ),
             )
+            if cage_event_id is not None:
+                self._attach_cage_recording(cage_event_id, str(stored_path))
 
     def record_cage_observations(self, event_id, observation, started_at, ended_at) -> list:
         if not isinstance(event_id, str) or not event_id.strip():
@@ -180,11 +205,17 @@ class Storage:
                 elif bird.behavior not in {Behavior.DRINKING, Behavior.EATING, Behavior.UNKNOWN}:
                     behaviors.append(bird.behavior.value)
                 for behavior in behaviors:
+                    insert_mode = "OR IGNORE" if behavior in CAGE_BEHAVIORS else ""
+                    update_clause = "" if behavior in CAGE_BEHAVIORS else """ON CONFLICT(event_id, subject_id, behavior) DO UPDATE SET
+                        started_at = excluded.started_at, ended_at = excluded.ended_at,
+                        species_zh = excluded.species_zh, species_latin = excluded.species_latin,
+                        confidence = excluded.confidence, evidence = excluded.evidence,
+                        uncertainty = excluded.uncertainty"""
                     cursor = self.connection.execute(
-                        """INSERT OR IGNORE INTO bird_observations (
+                        f"""INSERT {insert_mode} INTO bird_observations (
                             event_id, subject_id, behavior, started_at, ended_at,
                             species_zh, species_latin, confidence, evidence, uncertainty
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) {update_clause}""",
                         (
                             event_id, subject_id, behavior, started_at, ended_at,
                             bird.species_zh, bird.species_latin, bird.confidence.value,
@@ -220,11 +251,14 @@ class Storage:
         except ValueError:
             stored_path = clip_path
         with self.lock, self.connection:
-            cursor = self.connection.execute(
-                "UPDATE bird_observations SET clip_path = ? WHERE event_id = ? AND behavior IN (?, ?)",
-                (str(stored_path), event_id, *CAGE_BEHAVIORS),
-            )
-            return cursor.rowcount
+            return self._attach_cage_recording(event_id, str(stored_path))
+
+    def _attach_cage_recording(self, event_id, stored_path: str) -> int:
+        cursor = self.connection.execute(
+            "UPDATE bird_observations SET clip_path = ? WHERE event_id = ? AND behavior IN (?, ?)",
+            (stored_path, event_id, *CAGE_BEHAVIORS),
+        )
+        return cursor.rowcount
 
     def _cage_counts(self, today: bool) -> Dict[str, Dict[str, int]]:
         result = {
@@ -321,23 +355,30 @@ class Storage:
         columns = ["event_id", "subject_id", "display_name", "behavior", "started_at", "ended_at", "evidence", "uncertainty", "clip_path"]
         return [dict(zip(columns, row)) for row in rows]
 
-    def record_summary(self, summary_date: str, content: str, model: str) -> None:
+    def record_summary(self, summary_date: str, content: str, model: str, *, scene: str = "balcony") -> None:
+        if scene not in {"balcony", "cage"}:
+            raise ValueError("Unknown observation scene")
         with self.lock, self.connection:
             self.connection.execute(
-                "INSERT INTO daily_summaries (summary_date, content, model, created_at) VALUES (?, ?, ?, ?)",
-                (summary_date, content, model, datetime.now(timezone.utc).isoformat()),
+                "INSERT INTO daily_summaries (summary_date, content, model, created_at, scene) VALUES (?, ?, ?, ?, ?)",
+                (summary_date, content, model, datetime.now(timezone.utc).isoformat(), scene),
             )
 
-    def visits(self) -> list:
+    def visits(self, *, scene: Optional[str] = None) -> list:
         columns = [
             "id", "clip_path", "started_at", "ended_at", "duration_seconds",
             "species_zh", "species_latin", "behavior", "uncertainty",
-            "estimated_food_g", "food_amount_level", "estimate_basis", "status",
+            "estimated_food_g", "food_amount_level", "estimate_basis", "status", "scene",
         ]
         with self.lock:
-            rows = self.connection.execute(
-                f"SELECT {', '.join(columns)} FROM visits ORDER BY ended_at"
-            ).fetchall()
+            if scene is None:
+                rows = self.connection.execute(
+                    f"SELECT {', '.join(columns)} FROM visits ORDER BY ended_at"
+                ).fetchall()
+            else:
+                rows = self.connection.execute(
+                    f"SELECT {', '.join(columns)} FROM visits WHERE scene = ? ORDER BY ended_at", (scene,)
+                ).fetchall()
         return [dict(zip(columns, row)) for row in rows]
 
     def close(self) -> None:

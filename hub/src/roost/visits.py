@@ -56,7 +56,7 @@ def generate_daily_summary(client: ModelBestClient, storage: Storage, *, scene: 
         records = storage.cage_behavior_records()
         if not records:
             content = "今天还没有确认小白或小黑的饮水、进食事件。现有数据不足以判断身体状况，继续观察。"
-            storage.record_summary(datetime.now().date().isoformat(), content, "local-empty")
+            storage.record_summary(datetime.now().date().isoformat(), content, "local-empty", scene=scene)
             return content
         snapshot = storage.cage_snapshot()
         statistics = [{
@@ -74,9 +74,9 @@ def generate_daily_summary(client: ModelBestClient, storage: Storage, *, scene: 
             + "；统计：" + json.dumps(statistics, ensure_ascii=False)
         )
         response = client.chat_text(prompt, max_tokens=300)
-        storage.record_summary(datetime.now().date().isoformat(), response.content, TEXT_MODEL)
+        storage.record_summary(datetime.now().date().isoformat(), response.content, TEXT_MODEL, scene=scene)
         return response.content
-    records = storage.visits()
+    records = storage.visits(scene=scene)
     prompt = (
         "根据这些结构化喂鸟器观察记录生成不超过100字的中文日报。"
         "只使用记录中的物种、行为和时长，不补充克数或未发生的行为；不确定的内容要保留不确定性。记录："

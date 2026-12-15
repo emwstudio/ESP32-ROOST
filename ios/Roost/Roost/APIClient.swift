@@ -63,14 +63,29 @@ final class SnapshotStore: ObservableObject {
     @Published private(set) var hasLoaded = false
     @Published private(set) var errorMessage: String?
     private var generation = 0
+    private var requestTask: Task<Snapshot, Error>?
+    private let requestLoader: ((APIClient) async throws -> Snapshot)?
+
+    init(requestLoader: ((APIClient) async throws -> Snapshot)? = nil) {
+        self.requestLoader = requestLoader
+    }
 
     func load(_ client: APIClient) async {
         generation += 1
         let current = generation
+        requestTask?.cancel()
+        let request = Task<Snapshot, Error> {
+            if let requestLoader { return try await requestLoader(client) }
+            return try await client.snapshot()
+        }
+        requestTask = request
         isLoading = true
         errorMessage = nil
+        defer {
+            if current == generation { requestTask = nil }
+        }
         do {
-            let result = try await client.snapshot()
+            let result = try await request.value
             guard current == generation, !Task.isCancelled else { return }
             snapshot = result
             hasLoaded = true

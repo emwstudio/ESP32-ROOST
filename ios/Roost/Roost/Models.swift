@@ -48,7 +48,8 @@ struct CageSubject: Decodable, Identifiable, Hashable {
 
     var speciesLabel: String {
         guard let speciesZh, !speciesZh.isEmpty else { return "品种待确认" }
-        return speciesConfidence == "high" ? "品种候选·\(speciesZh)" : "低置信度·\(speciesZh)"
+        let confidence = ["low": "低置信度", "medium": "中置信度", "high": "高置信度"][speciesConfidence ?? ""] ?? "候选待复核"
+        return "\(confidence)·\(speciesZh)"
     }
 }
 
@@ -83,6 +84,16 @@ struct HourlyCount: Decodable, Identifiable, Hashable {
     var id: Int { hour }
 }
 
+struct SubjectBehavior: Decodable, Hashable {
+    let subjectId: String
+    let displayName: String
+    let behaviors: [String]
+
+    var displayText: String {
+        "\(displayName)·\(behaviors.map(behaviorName).joined(separator: "、"))"
+    }
+}
+
 struct Visit: Decodable, Identifiable, Hashable {
     let id: String
     let clipPath: String
@@ -104,6 +115,7 @@ struct Visit: Decodable, Identifiable, Hashable {
     let recordingUrl: String?
     let subjectIds: [String]?
     let subjectNames: [String]?
+    let subjectBehaviors: [SubjectBehavior]?
 
     var candidateSpecies: String? {
         guard let name = speciesZh?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
@@ -122,7 +134,12 @@ struct Visit: Decodable, Identifiable, Hashable {
         status == "needs_review" || !(uncertainty ?? "").isEmpty
     }
 
-    var behaviorName: String { RoostBehavior.name(behavior) }
+    var behaviorName: String {
+        if let subjectBehaviors, !subjectBehaviors.isEmpty {
+            return subjectBehaviors.map(\.displayText).joined(separator: "，")
+        }
+        return RoostBehavior.name(behavior)
+    }
 
     var arrivalText: String { RoostDates.display(startedAt) }
     var departureText: String { RoostDates.display(endedAt) }
@@ -185,6 +202,10 @@ enum RoostBehavior {
 
 func behaviorName(_ behavior: String) -> String {
     RoostBehavior.name(behavior)
+}
+
+func distributionMaximum(_ counts: [String: Int]) -> Int {
+    max(1, counts.values.max() ?? 0)
 }
 
 func durationText(_ seconds: Double) -> String {

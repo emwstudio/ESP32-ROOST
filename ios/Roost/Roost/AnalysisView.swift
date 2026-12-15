@@ -97,7 +97,7 @@ struct DistributionBars: View {
         let entries = counts.sorted { lhs, rhs in
             lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value
         }
-        let maximum = counts.values.max() ?? 1
+        let maximum = distributionMaximum(counts)
         VStack(spacing: 14) {
             ForEach(entries, id: \.key) { name, count in
                 VStack(alignment: .leading, spacing: 6) {

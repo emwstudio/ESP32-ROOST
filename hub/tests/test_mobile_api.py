@@ -22,7 +22,8 @@ CREATE TABLE visits (
     ended_at TEXT NOT NULL, duration_seconds REAL NOT NULL, species_zh TEXT,
     species_latin TEXT, behavior TEXT NOT NULL, uncertainty TEXT,
     estimated_food_g REAL, food_amount_level TEXT, estimate_basis TEXT,
-    status TEXT NOT NULL, created_at TEXT NOT NULL
+    status TEXT NOT NULL, created_at TEXT NOT NULL,
+    scene TEXT NOT NULL DEFAULT 'balcony'
 );
 CREATE TABLE model_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT, visit_id TEXT NOT NULL,
@@ -31,7 +32,8 @@ CREATE TABLE model_calls (
 );
 CREATE TABLE daily_summaries (
     id INTEGER PRIMARY KEY AUTOINCREMENT, summary_date TEXT NOT NULL,
-    content TEXT NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL
+    content TEXT NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL,
+    scene TEXT NOT NULL DEFAULT 'balcony'
 );
 """
 
@@ -79,7 +81,7 @@ class MobileAPITests(unittest.TestCase):
         with sqlite3.connect(self.database) as connection:
             connection.executescript(SCHEMA)
             connection.execute(
-                "INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO visits (id, clip_path, started_at, ended_at, duration_seconds, species_zh, species_latin, behavior, uncertainty, estimated_food_g, food_amount_level, estimate_basis, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     "visit-one", "live/visit-one.mp4", "2026-12-14T01:34:21+00:00",
                     "2026-12-14T01:34:24+00:00", 3.5, "珠颈斑鸠", "Spilopelia chinensis",
@@ -151,7 +153,7 @@ class MobileAPITests(unittest.TestCase):
     def test_failed_model_segments_do_not_break_snapshot(self):
         with sqlite3.connect(self.database) as connection:
             connection.execute(
-                "INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO visits (id, clip_path, started_at, ended_at, duration_seconds, species_zh, species_latin, behavior, uncertainty, estimated_food_g, food_amount_level, estimate_basis, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     "visit-two", "live/visit-one.mp4", "2026-12-14T02:34:21+00:00",
                     "2026-12-14T02:34:24+00:00", 3.5, "珠颈斑鸠", "Spilopelia chinensis",
@@ -263,7 +265,7 @@ class CageMobileAPITests(unittest.TestCase):
             path.write_bytes(b"0123456789")
         self.storage.record_visit(
             "event-1", path, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00", 8,
-            primary_cage_observation([event]),
+            primary_cage_observation([event]), scene="cage", cage_event_id="event-1",
         )
         self.storage.attach_cage_recording("event-1", path)
 
@@ -285,7 +287,12 @@ class CageMobileAPITests(unittest.TestCase):
         _, body = self.request("/api/v0.2/snapshot")
         visit = json.loads(body)["visits"][0]
         self.assertIsNone(visit["recording_url"])
+        self.assertEqual(visit["evidence"], "清楚可见的饮水或啄食")
         self.assertEqual(visit["subject_names"], ["小白", "小黑"])
+        self.assertEqual(visit["subject_behaviors"], [
+            {"subject_id": "xiaobai", "display_name": "小白", "behaviors": ["drinking"]},
+            {"subject_id": "xiaohei", "display_name": "小黑", "behaviors": ["eating"]},
+        ])
         response, _ = self.request("/api/v0.2/recordings/event-1.mp4")
         self.assertEqual(response.status, 404)
 

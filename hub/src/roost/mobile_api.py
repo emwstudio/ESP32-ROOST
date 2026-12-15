@@ -64,13 +64,18 @@ def _model_evidence(raw_json: str) -> str:
     if isinstance(raw, dict):
         segments = raw.get("segments")
         if isinstance(segments, list):
-            return "\n".join(dict.fromkeys(
-                segment["evidence"].strip()
-                for segment in segments
-                if isinstance(segment, dict)
-                and isinstance(segment.get("evidence"), str)
-                and segment["evidence"].strip()
-            ))
+            evidence = []
+            for segment in segments:
+                if not isinstance(segment, dict):
+                    continue
+                if isinstance(segment.get("evidence"), str) and segment["evidence"].strip():
+                    evidence.append(segment["evidence"].strip())
+                birds = segment.get("birds")
+                if isinstance(birds, list):
+                    for bird in birds:
+                        if isinstance(bird, dict) and isinstance(bird.get("evidence"), str) and bird["evidence"].strip():
+                            evidence.append(bird["evidence"].strip())
+            return "\n".join(dict.fromkeys(evidence))
         structured = raw.get("structured")
         if isinstance(structured, dict):
             evidence = structured.get("evidence")
@@ -196,44 +201,52 @@ class MobileAPIServer:
                 """SELECT v.*, m.model, m.latency_seconds, m.raw_json FROM visits v
                    LEFT JOIN model_calls m ON m.id = (
                        SELECT MAX(mc.id) FROM model_calls mc WHERE mc.visit_id = v.id
-                   ) ORDER BY v.ended_at DESC"""
+                   ) WHERE v.scene = ? ORDER BY v.ended_at DESC""",
+                (self.scene,),
             )]
             summaries = [dict(row) for row in connection.execute(
-                "SELECT id, summary_date, content, model, created_at FROM daily_summaries ORDER BY id DESC"
+                "SELECT id, summary_date, content, model, created_at FROM daily_summaries WHERE scene = ? ORDER BY id DESC",
+                (self.scene,),
             )]
             stats = dict(connection.execute(
                 "SELECT COUNT(*) AS visit_count, COUNT(DISTINCT species_zh) AS candidate_species_count, "
-                "COALESCE(SUM(duration_seconds), 0) AS total_duration_seconds FROM visits"
+                "COALESCE(SUM(duration_seconds), 0) AS total_duration_seconds FROM visits WHERE scene = ?",
+                (self.scene,),
             ).fetchone())
-            behavior_counts = dict(connection.execute("SELECT behavior, COUNT(*) FROM visits GROUP BY behavior").fetchall())
+            behavior_counts = dict(connection.execute("SELECT behavior, COUNT(*) FROM visits WHERE scene = ? GROUP BY behavior", (self.scene,)).fetchall())
             species_counts = dict(connection.execute(
-                "SELECT species_zh, COUNT(*) FROM visits WHERE species_zh IS NOT NULL AND species_zh != '' GROUP BY species_zh"
+                "SELECT species_zh, COUNT(*) FROM visits WHERE scene = ? AND species_zh IS NOT NULL AND species_zh != '' GROUP BY species_zh",
+                (self.scene,),
             ).fetchall())
         subjects_by_event = {}
         cage = {"cage_subjects": [], "achievements": [], "cage_today": []}
         if self.scene == "cage":
-            storage = Storage(self.database)
+            storage = Storage.readonly(self.database)
             try:
                 cage = storage.cage_snapshot()
                 with storage.lock:
                     rows = storage.connection.execute(
-                        """SELECT DISTINCT o.event_id, o.subject_id, s.display_name
+                        """SELECT DISTINCT o.event_id, o.subject_id, s.display_name, o.behavior
                            FROM bird_observations o JOIN subjects s ON s.id = o.subject_id
                            WHERE o.behavior IN ('drinking', 'eating') AND o.clip_path IS NOT NULL
-                           ORDER BY o.subject_id"""
+                           ORDER BY o.subject_id, o.behavior"""
                     ).fetchall()
-                for event_id, subject_id, display_name in rows:
-                    subjects = subjects_by_event.setdefault(event_id, {"subject_ids": [], "subject_names": []})
+                for event_id, subject_id, display_name, behavior in rows:
+                    subjects = subjects_by_event.setdefault(event_id, {"subject_ids": [], "subject_names": [], "subject_behaviors": []})
                     if subject_id not in subjects["subject_ids"]:
                         subjects["subject_ids"].append(subject_id)
                         subjects["subject_names"].append(display_name)
+                        subjects["subject_behaviors"].append({"subject_id": subject_id, "display_name": display_name, "behaviors": []})
+                    index = subjects["subject_ids"].index(subject_id)
+                    subjects["subject_behaviors"][index]["behaviors"].append(behavior)
             finally:
                 storage.close()
         for visit in visits:
             visit["evidence"] = _model_evidence(visit.pop("raw_json", ""))
             available = self._recording_path(visit["id"]) is not None
             visit["recording_url"] = f"/api/v0.2/recordings/{visit['id']}.mp4" if available else None
-            visit.update(subjects_by_event.get(visit["id"], {"subject_ids": [], "subject_names": []}))
+            empty_subjects = {"subject_ids": None, "subject_names": None, "subject_behaviors": None} if self.scene == "balcony" else {"subject_ids": [], "subject_names": [], "subject_behaviors": []}
+            visit.update(subjects_by_event.get(visit["id"], empty_subjects))
         return {
             "scene": self.scene,
             "visits": visits,
@@ -246,7 +259,7 @@ class MobileAPIServer:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", visit_id):
             return None
         with sqlite3.connect(f"file:{self.database.resolve()}?mode=ro", uri=True) as connection:
-            row = connection.execute("SELECT clip_path FROM visits WHERE id = ?", (visit_id,)).fetchone()
+            row = connection.execute("SELECT clip_path FROM visits WHERE id = ? AND scene = ?", (visit_id, self.scene)).fetchone()
         if not row:
             return None
         relative = Path(row[0])

@@ -21,7 +21,8 @@ struct ModelChecks {
             "food_amount_level": "unknown", "estimate_basis": "不估算摄入量", "status": "needs_review",
             "created_at": "2026-12-15T08:00:10+00:00", "model": "MiniCPM-V", "latency_seconds": 1.2,
             "evidence": "喙接触水", "recording_url": null,
-            "subject_ids": ["xiaobai"], "subject_names": ["小白"]
+            "subject_ids": ["xiaobai"], "subject_names": ["小白"],
+            "subject_behaviors": [{"subject_id":"xiaobai","display_name":"小白","behaviors":["drinking","eating"]}]
           }],
           "summaries": [],
           "stats": {"visit_count": 1, "candidate_species_count": 1, "total_duration_seconds": 8.0, "behavior_counts": {}, "species_counts": {}},
@@ -48,9 +49,11 @@ struct ModelChecks {
         require(!snapshot.achievements[1].isUnlocked, "499 events cannot unlock the 500 milestone")
         require(snapshot.achievements[1].progress == 0.998, "locked progress must use real counts")
         require(snapshot.visits[0].recordingUrl == nil, "a missing video cannot become a playable URL")
-        require(snapshot.visits[0].behaviorName == "饮水", "drinking must have a Chinese display name")
+        require(snapshot.visits[0].behaviorName == "小白·饮水、进食", "each subject's complete behavior set must be shown")
         require(behaviorName("drinking,eating") == "饮水、进食", "simultaneous behaviors must not be discarded")
         require(snapshot.cageToday[0].hours[0].count == 2, "hourly behavior data must decode")
+        require(distributionMaximum(["饮水": 0, "进食": 0]) == 1, "empty bars must not divide by zero")
+        require(distributionMaximum(["饮水": 3, "进食": 1]) == 3, "nonempty bars must retain their maximum")
 
         let legacy = #"""
         {"visits":[],"summaries":[],"stats":{"visit_count":0,"candidate_species_count":0,"total_duration_seconds":0,"behavior_counts":{},"species_counts":{}}}
