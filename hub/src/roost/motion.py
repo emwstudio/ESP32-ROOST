@@ -74,6 +74,7 @@ class MotionDetector:
         quiet_frames: int = 4,
         max_candidate_frames: int = 24,
         cooldown_seconds: float = 20,
+        max_event_seconds: Optional[float] = None,
     ) -> None:
         self.width = width
         self.height = height
@@ -81,6 +82,7 @@ class MotionDetector:
         self.quiet_frames = quiet_frames
         self.max_candidate_frames = max_candidate_frames
         self.cooldown_seconds = cooldown_seconds
+        self.max_event_seconds = max_event_seconds
         self.reference: Optional[bytes] = None
         self.history: Deque[MotionFrame] = deque(maxlen=4)
         self.active: Optional[List[MotionFrame]] = None
@@ -110,6 +112,8 @@ class MotionDetector:
     def process(self, timestamp: float, rgb: bytes, source_timestamp: Optional[float] = None) -> Optional[MotionEvent]:
         if len(rgb) != self.width * self.height * 3:
             raise ValueError("Unexpected RGB frame size")
+        if self.active is not None and self.max_event_seconds is not None and timestamp - self.arrival_at >= self.max_event_seconds:
+            return self.finish(timestamp)
         previous_source = self.active[-1].source_timestamp if self.active else (self.history[-1].source_timestamp if self.history else None)
         event = None
         if previous_source is not None and source_timestamp is not None:
