@@ -9,8 +9,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from roost.behavior import Behavior
+from roost.cage import CageBirdObservation, CageObservation, SpeciesConfidence, primary_cage_observation
 from roost.mobile_api import LatestFrame, MobileAPIServer
 from roost.service import RoostService
+from roost.storage import Storage
 
 
 SCHEMA = """
@@ -19,7 +22,8 @@ CREATE TABLE visits (
     ended_at TEXT NOT NULL, duration_seconds REAL NOT NULL, species_zh TEXT,
     species_latin TEXT, behavior TEXT NOT NULL, uncertainty TEXT,
     estimated_food_g REAL, food_amount_level TEXT, estimate_basis TEXT,
-    status TEXT NOT NULL, created_at TEXT NOT NULL
+    status TEXT NOT NULL, created_at TEXT NOT NULL,
+    scene TEXT NOT NULL DEFAULT 'balcony'
 );
 CREATE TABLE model_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT, visit_id TEXT NOT NULL,
@@ -28,7 +32,8 @@ CREATE TABLE model_calls (
 );
 CREATE TABLE daily_summaries (
     id INTEGER PRIMARY KEY AUTOINCREMENT, summary_date TEXT NOT NULL,
-    content TEXT NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL
+    content TEXT NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL,
+    scene TEXT NOT NULL DEFAULT 'balcony'
 );
 """
 
@@ -76,7 +81,7 @@ class MobileAPITests(unittest.TestCase):
         with sqlite3.connect(self.database) as connection:
             connection.executescript(SCHEMA)
             connection.execute(
-                "INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO visits (id, clip_path, started_at, ended_at, duration_seconds, species_zh, species_latin, behavior, uncertainty, estimated_food_g, food_amount_level, estimate_basis, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     "visit-one", "live/visit-one.mp4", "2026-12-14T01:34:21+00:00",
                     "2026-12-14T01:34:24+00:00", 3.5, "珠颈斑鸠", "Spilopelia chinensis",
@@ -148,7 +153,7 @@ class MobileAPITests(unittest.TestCase):
     def test_failed_model_segments_do_not_break_snapshot(self):
         with sqlite3.connect(self.database) as connection:
             connection.execute(
-                "INSERT INTO visits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO visits (id, clip_path, started_at, ended_at, duration_seconds, species_zh, species_latin, behavior, uncertainty, estimated_food_g, food_amount_level, estimate_basis, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     "visit-two", "live/visit-one.mp4", "2026-12-14T02:34:21+00:00",
                     "2026-12-14T02:34:24+00:00", 3.5, "珠颈斑鸠", "Spilopelia chinensis",
@@ -215,6 +220,104 @@ class MobileAPITests(unittest.TestCase):
         connection.close()
         self.server.stop()
         self.assertFalse(self.server.thread.is_alive())
+
+
+class CageMobileAPITests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        root = Path(self.temporary.name)
+        self.record_dir = root / "live"
+        self.record_dir.mkdir()
+        self.storage = Storage(root / "roost.db")
+        self.server = MobileAPIServer(root / "roost.db", self.record_dir, LatestFrame(), host="127.0.0.1", port=0, scene="cage")
+        self.port = self.server.start()
+
+    def tearDown(self):
+        self.server.stop()
+        self.storage.close()
+        self.temporary.cleanup()
+
+    def request(self, path, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        connection.request("GET", path, headers=headers or {})
+        response = connection.getresponse()
+        body = response.read()
+        connection.close()
+        return response, body
+
+    @staticmethod
+    def observation():
+        def bird(color, behavior):
+            return CageBirdObservation(
+                True, color, behavior, "白文鸟（候选）" if color == "white" else None,
+                None, SpeciesConfidence.LOW, "清楚可见的饮水或啄食", "品种待复核",
+            )
+        return CageObservation(
+            [bird("white", Behavior.DRINKING), bird("black", Behavior.EATING)],
+            "局部遮挡", "test-vision", 0.1,
+        )
+
+    def record_event(self, clip_exists):
+        event = self.observation()
+        self.storage.record_cage_observations("event-1", event, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00")
+        path = self.record_dir / "event-1.mp4"
+        if clip_exists:
+            path.write_bytes(b"0123456789")
+        self.storage.record_visit(
+            "event-1", path, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00", 8,
+            primary_cage_observation([event]), scene="cage", cage_event_id="event-1",
+        )
+        self.storage.attach_cage_recording("event-1", path)
+
+    def test_empty_cage_has_two_zero_subjects_and_twenty_locked_achievements(self):
+        response, body = self.request("/api/v0.2/health")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(body)["scene"], "cage")
+        response, body = self.request("/api/v0.2/snapshot")
+        snapshot = json.loads(body)
+        self.assertEqual(snapshot["scene"], "cage")
+        self.assertEqual([subject["display_name"] for subject in snapshot["cage_subjects"]], ["小白", "小黑"])
+        self.assertTrue(all(subject["today_counts"] == {"drinking": 0, "eating": 0} for subject in snapshot["cage_subjects"]))
+        self.assertEqual(len(snapshot["achievements"]), 20)
+        self.assertTrue(all(item["unlocked_at"] is None for item in snapshot["achievements"]))
+        self.assertEqual(snapshot["visits"], [])
+
+    def test_snapshot_only_links_existing_video_and_preserves_two_subjects(self):
+        self.record_event(clip_exists=False)
+        _, body = self.request("/api/v0.2/snapshot")
+        visit = json.loads(body)["visits"][0]
+        self.assertIsNone(visit["recording_url"])
+        self.assertEqual(visit["evidence"], "清楚可见的饮水或啄食")
+        self.assertEqual(visit["subject_names"], ["小白", "小黑"])
+        self.assertEqual(visit["subject_behaviors"], [
+            {"subject_id": "xiaobai", "display_name": "小白", "behaviors": ["drinking"]},
+            {"subject_id": "xiaohei", "display_name": "小黑", "behaviors": ["eating"]},
+        ])
+        response, _ = self.request("/api/v0.2/recordings/event-1.mp4")
+        self.assertEqual(response.status, 404)
+
+        (self.record_dir / "event-1.mp4").write_bytes(b"0123456789")
+        _, body = self.request("/api/v0.2/snapshot")
+        snapshot = json.loads(body)
+        self.assertEqual(len(snapshot["visits"]), 1)
+        self.assertEqual(snapshot["visits"][0]["recording_url"], "/api/v0.2/recordings/event-1.mp4")
+        response, body = self.request(snapshot["visits"][0]["recording_url"], {"Range": "bytes=2-5"})
+        self.assertEqual(response.status, 206)
+        self.assertEqual(body, b"2345")
+
+    def test_api_achievement_499_500_boundary(self):
+        event = self.observation()
+        for index in range(499):
+            self.storage.record_cage_observations(f"water-{index}", event, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00")
+        _, body = self.request("/api/v0.2/snapshot")
+        milestone = next(item for item in json.loads(body)["achievements"] if item["subject_id"] == "xiaobai" and item["behavior"] == "drinking" and item["threshold"] == 500)
+        self.assertEqual(milestone["count"], 499)
+        self.assertIsNone(milestone["unlocked_at"])
+        self.storage.record_cage_observations("water-499", event, "2026-12-15T08:00:00+00:00", "2026-12-15T08:00:08+00:00")
+        _, body = self.request("/api/v0.2/snapshot")
+        milestone = next(item for item in json.loads(body)["achievements"] if item["subject_id"] == "xiaobai" and item["behavior"] == "drinking" and item["threshold"] == 500)
+        self.assertEqual(milestone["count"], 500)
+        self.assertIsNotNone(milestone["unlocked_at"])
 
 
 class ServiceFrameTests(unittest.TestCase):

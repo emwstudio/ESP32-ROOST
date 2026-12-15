@@ -11,8 +11,8 @@ struct VisitsView: View {
                 if snapshot.visits.isEmpty {
                     ScrollView {
                         RoostEmptyView(
-                            title: "还没有到访录像",
-                            message: "有小鸟到访并完成分析后，真实片段会出现在这里。系统不会用测试视频填充记录。",
+                            title: snapshot.scene == "cage" ? "等待饮水或进食瞬间" : "还没有到访录像",
+                            message: snapshot.scene == "cage" ? "明确识别到小白或小黑喝水、吃小米后，带现场声音的复核片段会出现在这里。" : "有小鸟到访并完成分析后，真实片段会出现在这里。系统不会用测试视频填充记录。",
                             symbol: "film",
                             retryTitle: "重新加载"
                         ) {
@@ -26,7 +26,7 @@ struct VisitsView: View {
                         LazyVStack(spacing: 14) {
                             ForEach(snapshot.visits) { visit in
                                 NavigationLink(value: visit.id) {
-                                    VisitCard(visit: visit, recordingURL: try? client.url(visit.recordingUrl))
+                                    VisitCard(visit: visit, recordingURL: visit.recordingUrl.flatMap { try? client.url($0) })
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityHint("查看录像和鸟类行为详情")
@@ -38,7 +38,7 @@ struct VisitsView: View {
                 }
             }
             .background(RoostTheme.background)
-            .navigationTitle("到访录像")
+            .navigationTitle("行为动态")
             .navigationDestination(for: String.self) { id in
                 if let visit = store.snapshot?.visits.first(where: { $0.id == id }) {
                     VisitDetailView(visit: visit)
@@ -110,9 +110,19 @@ private struct RecordingThumbnail: View {
             generator.appliesPreferredTrackTransform = true
             generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
             generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
-            let generated = await Task.detached(priority: .utility) {
-                try? generator.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil)
-            }.value
+            let generated = await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<CGImage?, Never>) in
+                    guard !Task.isCancelled else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: CMTime(seconds: 0.1, preferredTimescale: 600))]) { _, image, _, _, _ in
+                        continuation.resume(returning: image)
+                    }
+                }
+            } onCancel: {
+                generator.cancelAllCGImageGeneration()
+            }
             guard !Task.isCancelled, let generated else { return }
             image = UIImage(cgImage: generated)
         }
@@ -121,7 +131,6 @@ private struct RecordingThumbnail: View {
 
 struct VisitDetailView: View {
     @EnvironmentObject private var client: APIClient
-    @EnvironmentObject private var collection: CollectionStore
     let visit: Visit
     @State private var player: AVPlayer?
     @State private var isPlaying = false
@@ -132,6 +141,20 @@ struct VisitDetailView: View {
                 Group {
                     if let player {
                         VideoPlayer(player: player)
+                    } else if visit.recordingUrl == nil {
+                        ZStack {
+                            Color.black
+                            VStack(spacing: 10) {
+                                Image(systemName: "film")
+                                    .font(.title)
+                                    .foregroundStyle(.white.opacity(0.7))
+                                Text("录像不可用，保留模型证据供复核")
+                                    .font(.footnote)
+                                    .foregroundStyle(.white.opacity(0.8))
+                                    .multilineTextAlignment(.center)
+                                    .padding()
+                            }
+                        }
                     } else {
                         ZStack {
                             Color.black
@@ -179,32 +202,19 @@ struct VisitDetailView: View {
                     }
                 }
 
-                DetailSection(title: "到访信息") {
-                    DetailRow(label: "到来时间", value: visit.arrivalText)
-                    DetailRow(label: "离开时间", value: visit.departureText)
-                    DetailRow(label: "停留时长", value: durationText(visit.durationSeconds))
+                DetailSection(title: "事件信息") {
+                    DetailRow(label: "开始时间", value: visit.arrivalText)
+                    DetailRow(label: "结束时间", value: visit.departureText)
+                    DetailRow(label: "片段时长", value: durationText(visit.durationSeconds))
                     DetailRow(label: "行为", value: visit.behaviorName)
-                    DetailRow(label: "食量估算", value: visit.estimatedFoodG.map { String(format: "%.1f 克", $0) } ?? "未估算")
-                    Text("没有可靠标定时，不会通过视觉画面强行换算食量克数。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if let species = visit.candidateSpecies {
-                    DetailSection(title: "我的图鉴") {
-                        let unlocked = collection.isUnlocked(species: species)
-                        Button {
-                            collection.unlock(species: species)
-                        } label: {
-                            Label(unlocked ? "已打卡，图鉴已点亮" : "打卡解锁候选鸟种", systemImage: unlocked ? "checkmark.seal.fill" : "plus")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(RoostTheme.sage)
-                        .controlSize(.large)
-                        .disabled(unlocked)
-                        .accessibilityIdentifier("visit-check-in")
-                        Text("只保存你的本机收集状态，不改变模型的鸟种分析或待复核状态。")
+                    if visit.subjectNames != nil {
+                        DetailRow(label: "统计口径", value: "可见行为事件")
+                        Text("同一趟活动中的同一种行为只计一次。次数是保守下限，不代表摄入量。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        DetailRow(label: "食量估算", value: visit.estimatedFoodG.map { String(format: "%.1f 克", $0) } ?? "未估算")
+                        Text("没有可靠标定时，不会通过视觉画面强行换算食量克数。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -237,10 +247,10 @@ struct VisitDetailView: View {
             .padding(20)
         }
         .background(RoostTheme.background)
-        .navigationTitle("到访详情")
+        .navigationTitle("行为详情")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            guard let url = try? client.url(visit.recordingUrl) else { return }
+            guard let recordingUrl = visit.recordingUrl, let url = try? client.url(recordingUrl) else { return }
             player = AVPlayer(url: url)
         }
         .task(id: player) {

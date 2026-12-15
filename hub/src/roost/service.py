@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from .behavior import Behavior, BehaviorObservation, FoodAmountLevel, analyze_behavior
+from .cage import analyze_cage, has_reviewable_behavior, primary_cage_observation
 from .latency import LatencyTracker
 from .media import MediaPipeline
 from .modelbest import ModelBestClient, ModelBestError
@@ -43,7 +44,11 @@ class RoostService:
         external_relay: bool = False,
         allow_gram_estimate: bool = False,
         camera_ip: str = "192.168.2.40",
+        scene: str = "balcony",
     ) -> None:
+        if scene not in {"balcony", "cage"}:
+            raise ValueError("Scene must be balcony or cage")
+        self.scene = scene
         self.display_ip = display_ip
         self.camera_ip = camera_ip
         self.latency = LatencyTracker(camera_ip, display_ip)
@@ -76,6 +81,7 @@ class RoostService:
             record_dir,
             self.mobile_frame,
             port=int(os.environ.get("ROOST_MOBILE_PORT", "8765")),
+            scene=self.scene,
         )
         self.caffeinate_process: Optional[subprocess.Popen] = None
         if self.media.ingest:
@@ -121,7 +127,7 @@ class RoostService:
         if self.started:
             return
         self.started = True
-        self.record("service_start", source=str(self.source) if self.source else "camera")
+        self.record("service_start", source=str(self.source) if self.source else "camera", scene=self.scene)
         self.check_disk_space()
         if self.stop_event.is_set():
             return
@@ -348,7 +354,8 @@ class RoostService:
             duration_seconds=event.candidate.duration_seconds,
             frame_count=len(event.candidate.frames),
         )
-        analysis = self.executor.submit(self.analyze_candidate, candidate_id, event.candidate, visit_id)
+        analysis_function = self.analyze_cage_candidate if self.scene == "cage" else self.analyze_candidate
+        analysis = self.executor.submit(analysis_function, candidate_id, event.candidate, visit_id)
         self.visit_jobs[visit_id].append(analysis)
         if event.kind == "end":
             source_ended_at = event.candidate.source_ended_at
@@ -444,6 +451,15 @@ class RoostService:
         image = self.candidates_dir / f"{candidate_id}_arrival.jpg"
         try:
             image = self.encode_arrival(candidate_id, frame)
+            if self.scene == "cage":
+                observation = analyze_cage(self.client, [image])
+                if self.event_only:
+                    timestamp = datetime.fromtimestamp(frame.timestamp, timezone.utc).isoformat()
+                    unlocked = self.storage.record_cage_observations(candidate_id, observation, timestamp, timestamp)
+                    self.record("cage_arrival", candidate_id=candidate_id, observation=observation.to_dict(), achievements=unlocked)
+                else:
+                    self.record("cage_arrival", candidate_id=candidate_id, observation=observation.to_dict())
+                return observation
             observation = analyze_behavior(
                 self.client,
                 [image],
@@ -468,6 +484,7 @@ class RoostService:
             self.alerted_visits.add(candidate_id)
         behavior_names = {
             "eating": "Eating",
+            "drinking": "Drinking",
             "preening": "Preening",
             "perching": "Bird perched",
             "alert": "Bird alert",
@@ -484,6 +501,8 @@ class RoostService:
         self.speech_queue.put((candidate_id, observation))
 
     def analyze_candidate(self, candidate_id: str, candidate: Candidate, visit_id: Optional[str] = None):
+        if self.scene == "cage":
+            return self.analyze_cage_candidate(candidate_id, candidate, visit_id)
         try:
             video = self.encode_candidate(candidate_id, candidate)
             observation = analyze_behavior(
@@ -525,7 +544,30 @@ class RoostService:
                 for suffix in (".mp4", "_audio.wav", "_arrival.jpg"):
                     (self.candidates_dir / f"{candidate_id}{suffix}").unlink(missing_ok=True)
 
+    def analyze_cage_candidate(self, candidate_id: str, candidate: Candidate, visit_id: Optional[str] = None):
+        try:
+            video = self.encode_candidate(candidate_id, candidate)
+            observation = analyze_cage(self.client, video)
+            event_id = visit_id or candidate_id
+            started_at = datetime.fromtimestamp(candidate.started_at, timezone.utc).isoformat()
+            ended_at = datetime.fromtimestamp(candidate.ended_at, timezone.utc).isoformat()
+            unlocked = self.storage.record_cage_observations(event_id, observation, started_at, ended_at)
+            self.record("cage_analysis", candidate_id=candidate_id, visit_id=visit_id, observation=observation.to_dict(), achievements=unlocked)
+            if not self.event_only and has_reviewable_behavior([observation]):
+                primary = primary_cage_observation([observation])
+                self.storage.record_visit(event_id, video, started_at, ended_at, candidate.duration_seconds, primary, scene=self.scene, cage_event_id=event_id)
+            return observation
+        except Exception as exc:
+            self.record("analysis_error", candidate_id=candidate_id, stage="cage_candidate", error=str(exc))
+            return None
+        finally:
+            if self.event_only:
+                for suffix in (".mp4", "_audio.wav", "_arrival.jpg"):
+                    (self.candidates_dir / f"{candidate_id}{suffix}").unlink(missing_ok=True)
+
     def finish_visit(self, visit_id: str, candidate: Candidate, buffered, jobs, started_at: float, audio) -> None:
+        if self.scene == "cage":
+            return self.finish_cage_visit(visit_id, candidate, buffered, jobs, started_at, audio)
         output = self.record_dir / f"{visit_id}.mp4"
         temporary = self.candidates_dir / f"{visit_id}.publish.mp4"
         encoded = False
@@ -611,6 +653,63 @@ class RoostService:
             buffered.close()
             audio.close()
 
+    def finish_cage_visit(self, visit_id: str, candidate: Candidate, buffered, jobs, started_at: float, audio) -> None:
+        output = self.record_dir / f"{visit_id}.mp4"
+        temporary = self.candidates_dir / f"{visit_id}.publish.mp4"
+        published = False
+        saved = False
+        try:
+            observations = [job.result() for job in jobs]
+            primary = primary_cage_observation(observations)
+            self.record(
+                "cage_visit_analysis",
+                visit_id=visit_id,
+                segments=len(observations),
+                failed_segments=sum(observation is None for observation in observations),
+                reviewable=primary is not None,
+            )
+            if primary is None:
+                self.record("cage_visit_not_recorded", visit_id=visit_id, reason="no_explicit_drinking_or_eating")
+                return
+            buffered.encode(temporary, audio)
+            os.replace(temporary, output)
+            published = True
+            duration = max(0, candidate.ended_at - started_at)
+            self.storage.record_visit(
+                visit_id, output,
+                datetime.fromtimestamp(started_at, timezone.utc).isoformat(),
+                datetime.fromtimestamp(candidate.ended_at, timezone.utc).isoformat(),
+                duration, primary, scene=self.scene, cage_event_id=visit_id,
+            )
+            saved = True
+            subjects = sorted({
+                bird.subject_id
+                for observation in observations if observation is not None
+                for bird in observation.birds
+                if bird.actionable and bird.subject_id
+            })
+            names = {"xiaobai": "小白", "xiaohei": "小黑"}
+            try:
+                self.send_bird_alert(visit_id, replace(primary, species_zh="、".join(names[subject] for subject in subjects) or None))
+            except Exception as exc:
+                self.record("speech_error", visit_id=visit_id, error=str(exc))
+            self.record(
+                "cage_visit_saved", visit_id=visit_id, clip=str(output),
+                duration_seconds=duration, subject_ids=subjects,
+                frame_count=buffered.frame_count, padded_frames=buffered.padded_frames,
+            )
+        except Exception as exc:
+            temporary.unlink(missing_ok=True)
+            error_clip = output
+            if published and not saved:
+                error_clip = self.candidates_dir / f"{visit_id}.unindexed.mp4"
+                if output.exists():
+                    os.replace(output, error_clip)
+            self.record("event_error", visit_id=visit_id, clip=str(error_clip), scene=self.scene, error=str(exc))
+        finally:
+            buffered.close()
+            audio.close()
+
     def audio_loop(self) -> None:
         while True:
             item = self.speech_queue.get()
@@ -638,6 +737,7 @@ class RoostService:
             species = observation.species_zh or "小鸟"
             behavior_names = {
                 "eating": "进食",
+                "drinking": "饮水",
                 "preening": "梳毛",
                 "perching": "停留",
                 "alert": "警戒",
@@ -686,7 +786,7 @@ class RoostService:
             try:
                 storage = Storage(self.database)
                 try:
-                    content = generate_daily_summary(self.client, storage)
+                    content = generate_daily_summary(self.client, storage, scene=self.scene)
                 finally:
                     storage.close()
                 self.record("daily_summary", content=content)
@@ -704,6 +804,7 @@ def main() -> None:
     parser.add_argument("--external-relay", action="store_true")
     parser.add_argument("--allow-gram-estimate", action="store_true")
     parser.add_argument("--camera-ip", default="192.168.2.40")
+    parser.add_argument("--scene", choices=("balcony", "cage"), default=os.environ.get("ROOST_SCENE", "balcony"))
     args = parser.parse_args()
     if args.source and not args.source.is_file():
         parser.error(f"Source does not exist: {args.source}")
@@ -715,6 +816,7 @@ def main() -> None:
         external_relay=args.external_relay,
         allow_gram_estimate=args.allow_gram_estimate,
         camera_ip=args.camera_ip,
+        scene=args.scene,
     )
     service.run(args.seconds or None)
 

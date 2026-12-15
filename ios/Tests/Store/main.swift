@@ -23,6 +23,42 @@ struct StoreChecks {
         await store.load(client)
         require(store.errorMessage != nil, "an unreachable host must expose an error")
         require(store.snapshot == nil, "stale records must not remain presented as current data after a failed host change")
-        print("Snapshot offline state: all checks passed")
+        let firstStarted = AsyncStream<Void>.makeStream()
+        let firstCancelled = AsyncStream<Void>.makeStream()
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let legacy = Data(#"{"visits":[],"summaries":[],"stats":{"visit_count":0,"candidate_species_count":0,"total_duration_seconds":0,"behavior_counts":{},"species_counts":{}}}"#.utf8)
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                value += 1
+                return value
+            }
+        }
+        let counter = Counter()
+        let storeWithDelay = SnapshotStore { _ in
+            if counter.next() == 1 {
+                firstStarted.continuation.yield()
+                return try await withTaskCancellationHandler {
+                    try await Task.sleep(for: .seconds(60))
+                    throw APIError.unavailable
+                } onCancel: {
+                    firstCancelled.continuation.yield()
+                }
+            }
+            return try decoder.decode(Snapshot.self, from: legacy)
+        }
+        let oldRequest = Task { await storeWithDelay.load(client) }
+        var startedIterator = firstStarted.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+        await storeWithDelay.load(client)
+        await oldRequest.value
+        var cancelledIterator = firstCancelled.stream.makeAsyncIterator()
+        _ = await cancelledIterator.next()
+        require(storeWithDelay.snapshot?.scene == "balcony", "a superseded request must not replace the new snapshot")
+        print("Snapshot offline state and cancellation: all checks passed")
     }
 }
