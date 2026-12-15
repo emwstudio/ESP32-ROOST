@@ -1,5 +1,6 @@
 import json
 import tempfile
+from datetime import datetime, timedelta, timezone
 import time
 import unittest
 from concurrent.futures import Future
@@ -14,8 +15,8 @@ from roost.service import RoostService
 from roost.visits import generate_daily_summary
 
 
-TIME = "2026-12-15T08:00:00+00:00"
-END = "2026-12-15T08:00:08+00:00"
+TIME = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+END = (datetime.now(timezone.utc) + timedelta(seconds=8)).replace(microsecond=0).isoformat()
 
 
 def bird(color="white", behavior=Behavior.DRINKING):

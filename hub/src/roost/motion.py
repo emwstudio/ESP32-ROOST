@@ -91,6 +91,7 @@ class MotionDetector:
         self.peak_motion = 0.0
         self.last_finished = float("-inf")
         self.arrival_at = 0.0
+        self.active_started_at: Optional[float] = None
         self.arrival_source_at: Optional[float] = None
 
     def _luma(self, rgb: bytes) -> bytes:
@@ -104,6 +105,7 @@ class MotionDetector:
             return None
         candidate = Candidate(tuple(self.active), self.peak_motion, self.arrival_at, self.arrival_source_at)
         self.active = None
+        self.active_started_at = None
         self.motion_frames = 0
         self.still_frames = 0
         self.last_finished = timestamp
@@ -112,7 +114,7 @@ class MotionDetector:
     def process(self, timestamp: float, rgb: bytes, source_timestamp: Optional[float] = None) -> Optional[MotionEvent]:
         if len(rgb) != self.width * self.height * 3:
             raise ValueError("Unexpected RGB frame size")
-        if self.active is not None and self.max_event_seconds is not None and timestamp - self.arrival_at >= self.max_event_seconds:
+        if self.active_started_at is not None and self.max_event_seconds is not None and timestamp - self.active_started_at >= self.max_event_seconds:
             return self.finish(timestamp)
         previous_source = self.active[-1].source_timestamp if self.active else (self.history[-1].source_timestamp if self.history else None)
         event = None
@@ -137,6 +139,7 @@ class MotionDetector:
         if moving:
             if self.active is None and self.motion_frames == 0:
                 self.arrival_at = timestamp
+                self.active_started_at = timestamp
                 self.arrival_source_at = source_timestamp
             self.motion_frames += 1
             self.still_frames = 0

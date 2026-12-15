@@ -1,5 +1,6 @@
 import sqlite3
 import tempfile
+from datetime import datetime, timedelta, timezone
 import unittest
 from pathlib import Path
 
@@ -8,8 +9,11 @@ from roost.cage import CageBirdObservation, CageObservation, SpeciesConfidence
 from roost.storage import Storage
 
 
-TIME = "2026-12-15T08:00:00+00:00"
-END = "2026-12-15T08:00:08+00:00"
+TIME = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+END = (datetime.now(timezone.utc) + timedelta(seconds=8)).replace(microsecond=0).isoformat()
+LATER_TIME = (datetime.now(timezone.utc) + timedelta(minutes=20)).replace(microsecond=0).isoformat()
+LATER_END = (datetime.now(timezone.utc) + timedelta(minutes=20, seconds=8)).replace(microsecond=0).isoformat()
+LOCAL_HOUR = datetime.now().hour
 
 
 def bird(color="white", behavior=Behavior.DRINKING, **changes):
@@ -63,8 +67,8 @@ class CageStorageTests(unittest.TestCase):
         self.assertEqual(white["species_zh"], "白文鸟（候选）")
         self.assertIsNone(black["species_zh"])
         today = self.snapshot()["cage_today"]
-        self.assertEqual(today[0]["hours"][16], {"hour": 16, "count": 2})
-        self.assertEqual(today[1]["hours"][16], {"hour": 16, "count": 1})
+        self.assertEqual(today[0]["hours"][LOCAL_HOUR], {"hour": LOCAL_HOUR, "count": 2})
+        self.assertEqual(today[1]["hours"][LOCAL_HOUR], {"hour": LOCAL_HOUR, "count": 1})
         self.assertEqual(len(self.snapshot()["achievements"]), 20)
         self.assertEqual(sum(item["unlocked_at"] is not None for item in self.snapshot()["achievements"]), 3)
 
@@ -152,9 +156,9 @@ class CageStorageTests(unittest.TestCase):
 
     def test_later_presence_in_same_event_updates_visibility_without_adding_counts(self):
         self.storage.record_cage_observations("long-event", observation(bird(behavior=Behavior.PERCHING)), TIME, END)
-        self.storage.record_cage_observations("long-event", observation(bird(behavior=Behavior.PERCHING, evidence="二十分钟后仍停在栖杆上")), TIME.replace("08:00", "08:20"), END.replace("08:00", "08:20"))
+        self.storage.record_cage_observations("long-event", observation(bird(behavior=Behavior.PERCHING, evidence="二十分钟后仍停在栖杆上")), LATER_TIME, LATER_END)
         subject = self.subject("xiaobai")
-        self.assertEqual(subject["last_seen_at"], "2026-12-15T08:20:00+00:00")
+        self.assertEqual(subject["last_seen_at"], LATER_TIME)
         self.assertEqual(subject["last_evidence"], "二十分钟后仍停在栖杆上")
         self.assertEqual(subject["total_counts"], {"drinking": 0, "eating": 0})
 

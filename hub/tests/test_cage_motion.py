@@ -12,9 +12,12 @@ class CageMotionTests(unittest.TestCase):
         return bytes([value, value, value]) + bytes(117)
 
     def test_cage_motion_finishes_long_activity_without_waiting_for_silence(self):
-        detector = self.detector(max_event_seconds=1)
+        detector = self.detector(max_event_seconds=1, max_candidate_frames=1)
         detector.process(0, bytes(120))
         detector.process(0.5, self.frame())
+        segment = detector.process(1.1, self.frame())
+        self.assertIsNotNone(segment)
+        self.assertEqual(segment.kind, "segment")
         event = detector.process(1.6, self.frame())
         self.assertIsNotNone(event)
         self.assertEqual(event.kind, "end")
