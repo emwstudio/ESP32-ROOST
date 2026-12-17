@@ -182,7 +182,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8770)
     parser.add_argument("--seconds", type=float, default=0)
     args = parser.parse_args()
-    service = RoostService(args.display_ip, args.record_dir, database=args.database, scene="hamster")
+    service = RoostService(args.display_ip, args.record_dir, database=args.database, scene="hamster", source=args.video)
     try:
         result = run_hamster_file(
             service, args.video,

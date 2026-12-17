@@ -748,6 +748,7 @@ class RoostService:
             key_material += f"|{getattr(observation, 'location', '')}|{getattr(observation, 'activity', '')}"
         key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()[:16]
         audio_path = self.record_dir.parent / "audio" / "cache" / f"{key}.wav"
+        audio_path.parent.mkdir(parents=True, exist_ok=True)
         if audio_path.is_file():
             with wave.open(str(audio_path), "rb") as wav:
                 if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
