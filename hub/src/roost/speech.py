@@ -7,6 +7,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -82,16 +83,30 @@ def _post_speech(
     done: Dict = {}
     try:
         with DIRECT_OPENER.open(request, timeout=timeout) as response:
-            for raw_line in response:
-                line = raw_line.decode("utf-8", "replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                event = json.loads(line[5:].strip())
-                kind = event.get("type")
-                if kind == "speech.audio.delta":
-                    chunks.append(base64.b64decode(event["audio"]))
-                elif kind == "speech.audio.done":
-                    done = event
+            expired = threading.Event()
+            def close_expired_response():
+                expired.set()
+                response.close()
+            timer = threading.Timer(timeout, close_expired_response)
+            timer.daemon = True
+            timer.start()
+            try:
+                for raw_line in response:
+                    line = raw_line.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    event = json.loads(line[5:].strip())
+                    kind = event.get("type")
+                    if kind == "speech.audio.delta":
+                        chunks.append(base64.b64decode(event["audio"]))
+                    elif kind == "speech.audio.done":
+                        done = event
+            except Exception as exc:
+                if expired.is_set():
+                    raise ModelBestError("VoxCPM2 audio stream timed out", kind="connection_error", retryable=True) from exc
+                raise
+            finally:
+                timer.cancel()
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")[:4000]
         raise ModelBestError(
@@ -146,8 +161,24 @@ def _resample_16k(pcm48k: bytes) -> bytes:
     return process.stdout
 
 
-def synthesize_alert(text: str, output: Path, *, timeout: float = 120) -> bytes:
-    audio, _ = _post_speech(load_api_key(), text, timeout)
+def synthesize_alert(
+    text: str,
+    output: Path,
+    *,
+    timeout: float = 120,
+    reference_audio: Optional[Path] = None,
+    reference_text: Optional[str] = None,
+) -> bytes:
+    if reference_audio is not None and not reference_audio.is_file():
+        raise FileNotFoundError(f"Reference audio does not exist: {reference_audio}")
+    if reference_audio is not None:
+        synthesize_studio(
+            text, output, timeout=timeout,
+            reference_audio=reference_audio, reference_text=reference_text,
+        )
+        audio = output.read_bytes()
+    else:
+        audio, _ = _post_speech(load_api_key(), text, timeout)
     pcm16k = _resample_16k(_extract_wav_pcm(audio))
     output.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(output), "wb") as wav:
