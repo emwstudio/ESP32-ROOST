@@ -1,7 +1,11 @@
+import http.server
+import io
 import json
 import tempfile
 import threading
+import time
 import unittest
+import urllib.request
 import wave
 from pathlib import Path
 from unittest.mock import patch
@@ -80,6 +84,24 @@ class HamsterSpeechTests(unittest.TestCase):
             with wave.open(str(root / "alert.wav"), "rb") as wav:
                 self.assertEqual((wav.getnchannels(), wav.getframerate(), wav.getsampwidth()), (1, 16000, 2))
 
+    def test_moss_default_timeout_covers_observed_generation_latency(self):
+        content = io.BytesIO()
+        with wave.open(content, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(48000)
+            wav.writeframes(b"\x01\x00" * 4800)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            reference = root / "MOSS.wav"
+            reference.write_bytes(b"RIFF-test-WAVE")
+            with patch("roost.speech._post_speech", return_value=(content.getvalue(), {})) as post:
+                synthesize_alert(
+                    "测试仓鼠提示", root / "alert.wav",
+                    reference_audio=reference, reference_text="参考逐字稿",
+                )
+        self.assertEqual(post.call_args.args[2], 600)
+
     def test_missing_moss_reference_fails_before_api(self):
         with tempfile.TemporaryDirectory() as temporary:
             with patch("roost.speech.synthesize_studio") as studio:
@@ -123,6 +145,36 @@ class SpeechTimeoutTests(unittest.TestCase):
             with self.assertRaises(ModelBestError) as error:
                 _post_speech("test-key", "测试", 0.05)
         self.assertIn("timed out", str(error.exception))
+
+    def test_timeout_interrupts_a_real_stalled_socket(self):
+        class StalledResponse(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.flush()
+                time.sleep(2)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StalledResponse)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            response = urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}", timeout=3)
+            response.fp.raw._sock.settimeout(None)
+            started = time.monotonic()
+            with patch("roost.speech.DIRECT_OPENER.open", return_value=response):
+                with self.assertRaises(ModelBestError) as error:
+                    _post_speech("test-key", "测试", 0.1)
+            self.assertEqual(error.exception.kind, "connection_error")
+            self.assertLess(time.monotonic() - started, 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
 
 
 if __name__ == "__main__":

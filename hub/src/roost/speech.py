@@ -86,6 +86,13 @@ def _post_speech(
             expired = threading.Event()
             def close_expired_response():
                 expired.set()
+                raw = getattr(getattr(response, "fp", None), "raw", None)
+                connection = getattr(raw, "_sock", None)
+                if connection is not None:
+                    try:
+                        connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
                 response.close()
             timer = threading.Timer(timeout, close_expired_response)
             timer.daemon = True
@@ -107,6 +114,8 @@ def _post_speech(
                 raise
             finally:
                 timer.cancel()
+            if expired.is_set():
+                raise ModelBestError("VoxCPM2 audio stream timed out", kind="connection_error", retryable=True)
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")[:4000]
         raise ModelBestError(
@@ -165,7 +174,7 @@ def synthesize_alert(
     text: str,
     output: Path,
     *,
-    timeout: float = 120,
+    timeout: Optional[float] = None,
     reference_audio: Optional[Path] = None,
     reference_text: Optional[str] = None,
 ) -> bytes:
@@ -178,7 +187,7 @@ def synthesize_alert(
         )
         audio = output.read_bytes()
     else:
-        audio, _ = _post_speech(load_api_key(), text, timeout)
+        audio, _ = _post_speech(load_api_key(), text, timeout if timeout is not None else 120)
     pcm16k = _resample_16k(_extract_wav_pcm(audio))
     output.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(output), "wb") as wav:
@@ -194,7 +203,7 @@ def synthesize_studio(
     output: Path,
     *,
     api_key: Optional[str] = None,
-    timeout: float = 120,
+    timeout: Optional[float] = None,
     voice_description: str = "",
     reference_audio: Optional[Path] = None,
     reference_text: Optional[str] = None,
@@ -205,7 +214,7 @@ def synthesize_studio(
     audio, done = _post_speech(
         api_key if api_key is not None else load_api_key(),
         text,
-        timeout,
+        timeout if timeout is not None else 600 if reference_audio is not None else 120,
         voice_description=voice_description,
         reference_audio=reference_audio,
         reference_text=reference_text,
