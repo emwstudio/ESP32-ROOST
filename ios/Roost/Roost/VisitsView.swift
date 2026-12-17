@@ -11,8 +11,8 @@ struct VisitsView: View {
                 if snapshot.visits.isEmpty {
                     ScrollView {
                         RoostEmptyView(
-                            title: snapshot.scene == "cage" ? "等待饮水或进食瞬间" : "还没有到访录像",
-                            message: snapshot.scene == "cage" ? "明确识别到小白或小黑喝水、吃小米后，带现场声音的复核片段会出现在这里。" : "有小鸟到访并完成分析后，真实片段会出现在这里。系统不会用测试视频填充记录。",
+                            title: snapshot.scene == "hamster" ? "等待仓鼠出现" : snapshot.scene == "cage" ? "等待饮水或进食瞬间" : "还没有到访录像",
+                            message: snapshot.scene == "hamster" ? "仓鼠出现后，事件录像和 MOSS 提醒会显示在这里。" : snapshot.scene == "cage" ? "明确识别到小白或小黑喝水、吃小米后，带现场声音的复核片段会出现在这里。" : "有小鸟到访并完成分析后，真实片段会出现在这里。系统不会用测试视频填充记录。",
                             symbol: "film",
                             retryTitle: "重新加载"
                         ) {
@@ -38,7 +38,7 @@ struct VisitsView: View {
                 }
             }
             .background(RoostTheme.background)
-            .navigationTitle("行为动态")
+            .navigationTitle(store.snapshot?.scene == "hamster" ? "仓鼠动态" : "行为动态")
             .navigationDestination(for: String.self) { id in
                 if let visit = store.snapshot?.visits.first(where: { $0.id == id }) {
                     VisitDetailView(visit: visit)

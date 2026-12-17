@@ -15,7 +15,7 @@ struct RoostApp: App {
     @StateObject private var store = RoostStore()
 
     var body: some Scene {
-        WindowGroup("Roost 喂鸟观察") {
+        WindowGroup("Roost 观察") {
             NavigationSplitView {
                 List(RoostSection.allCases, selection: $store.section) { section in
                     Label(section.title, systemImage: section.icon).tag(section)
@@ -30,8 +30,6 @@ struct RoostApp: App {
                     Group {
                         switch store.section {
                         case .recordings: RecordingsView()
-                        case .visits: VisitsView()
-                        case .summary: SummaryView()
                         case .speech: SpeechStudioView()
                         }
                     }
@@ -60,21 +58,17 @@ struct RoostApp: App {
 }
 
 enum RoostSection: String, CaseIterable, Identifiable {
-    case recordings, visits, summary, speech
+    case recordings, speech
     var id: String { rawValue }
     var title: String {
         switch self {
         case .recordings: "录像"
-        case .visits: "行为"
-        case .summary: "总结"
-        case .speech: "语音实验室"
+        case .speech: "提示音"
         }
     }
     var icon: String {
         switch self {
         case .recordings: "play.rectangle"
-        case .visits: "bird"
-        case .summary: "chart.bar"
         case .speech: "waveform"
         }
     }

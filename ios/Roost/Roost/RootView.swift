@@ -15,27 +15,13 @@ struct RootView: View {
                 .tabItem { Label("动态", systemImage: "film") }
                 .tag(AppTab.visits)
                 .accessibilityIdentifier("tab-visits")
-            Group {
-                if store.snapshot?.scene == "cage" {
-                    CageAnalysisView(store: store)
-                } else {
-                    AnalysisView(store: store)
-                }
-            }
-            .tabItem { Label("分析", systemImage: "chart.bar.fill") }
-            .tag(AppTab.analysis)
-            .accessibilityIdentifier("tab-analysis")
-            AchievementsView(store: store)
-                .tabItem { Label("成就", systemImage: "trophy.fill") }
-                .tag(AppTab.achievements)
-                .accessibilityIdentifier("tab-achievements")
         }
         .tint(RoostTheme.sage)
     }
 }
 
 private enum AppTab {
-    case live, visits, analysis, achievements
+    case live, visits
 }
 
 struct SnapshotStateView<Content: View>: View {

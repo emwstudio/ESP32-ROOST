@@ -133,6 +133,7 @@ struct LiveView: View {
     @State private var showingFullScreen = false
 
     private var isCage: Bool { store.snapshot?.scene == "cage" }
+    private var isHamster: Bool { store.snapshot?.scene == "hamster" }
 
     init(client: APIClient, store: SnapshotStore) {
         self.client = client
@@ -146,9 +147,9 @@ struct LiveView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .bottom) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(isCage ? "鸟笼直播" : "阳台直播")
+                            Text(isHamster ? "仓鼠观察" : isCage ? "鸟笼直播" : "阳台直播")
                                 .font(.largeTitle.bold())
-                            Text(isCage ? "看看小白、小黑今天在做什么。" : "留一点时间，看看谁来吃饭。")
+                            Text(isHamster ? "仓鼠出来时，小屏和 MOSS 会提醒你。" : isCage ? "看看小白、小黑今天在做什么。" : "留一点时间，看看谁来吃饭。")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -202,18 +203,6 @@ struct LiveView: View {
                             }
                             .accessibilityLabel("全屏观看")
                             .padding(12)
-                        }
-                    }
-
-                    if isCage, let subjects = store.snapshot?.cageSubjects {
-                        VStack(alignment: .leading, spacing: 13) {
-                            Text("小白和小黑")
-                                .font(.title3.bold())
-                            HStack(alignment: .top, spacing: 12) {
-                                ForEach(subjects) { subject in
-                                    CageStatusCard(subject: subject)
-                                }
-                            }
                         }
                     }
 

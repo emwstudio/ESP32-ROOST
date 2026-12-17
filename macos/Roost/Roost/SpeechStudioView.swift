@@ -125,7 +125,7 @@ private enum SpeechPython {
 
 @MainActor
 private final class SpeechStudioController: ObservableObject {
-    @Published var text = "电磁波中校，检测到一只小鸟进入喂食区。进食行为已确认。建议您保持安静。"
+    @Published var text = "电磁波中校，观测到仓鼠在绿色垃圾桶边缘攀爬。目标活动已确认，请留意观察。"
     @Published var mode = SpeechVoiceMode.reference
     @Published var voiceDescription = "清亮、亲切、语速稍快，像一位自然观察伙伴"
     @Published var referenceURL: URL?
@@ -136,7 +136,7 @@ private final class SpeechStudioController: ObservableObject {
     @Published var displayIP = "192.168.2.34"
     @Published var busy = false
     @Published var sending = false
-    @Published var status = "生成与试听不会写入小鸟到访记录。"
+    @Published var status = "生成与试听不会写入仓鼠观察记录。"
     @Published var error: String?
     @Published var generatedURL: URL?
     @Published var generatedDetail = ""
@@ -305,107 +305,64 @@ struct SpeechStudioView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 12) {
                     Image(systemName: "waveform.circle.fill").font(.system(size: 38)).foregroundStyle(.green)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("VoxCPM2 语音实验室").font(.largeTitle.bold())
-                        Text("调试文案、设计音色或参考已有录音，生成提示音并在 Mac 与小屏试听。").foregroundStyle(.secondary)
+                        Text("仓鼠提示音").font(.largeTitle.bold())
+                        Text("仓鼠出现时，用 MOSS 告诉你它在哪里、在干嘛。").foregroundStyle(.secondary)
                     }
                 }
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        GroupBox("播报文案") {
-                            TextEditor(text: $controller.text)
-                                .font(.body)
-                                .frame(minHeight: 92)
-                                .scrollContentBackground(.hidden)
-                                .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 7))
-                                .padding(4)
+                GroupBox("播报文案") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextEditor(text: $controller.text)
+                            .font(.body)
+                            .frame(minHeight: 100)
+                            .scrollContentBackground(.hidden)
+                            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 7))
+                            .padding(4)
+                        HStack {
+                            Label("MOSS 参考音色 · 保留默认逐字稿", systemImage: "checkmark.seal")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("更换参考 WAV", action: controller.chooseReference)
+                                .font(.caption)
                         }
-                        GroupBox("生成方式") {
-                            VStack(alignment: .leading, spacing: 15) {
-                                Picker("生成方式", selection: $controller.mode) {
-                                    ForEach(SpeechVoiceMode.allCases) { Text($0.title).tag($0) }
-                                }.pickerStyle(.segmented).labelsHidden()
-                                if controller.mode == .design {
-                                    Text("声音描述").font(.headline)
-                                    InsetTextEditor(text: $controller.voiceDescription)
-                                        .frame(minHeight: 88)
-                                        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 7))
-                                        .clipShape(RoundedRectangle(cornerRadius: 7))
-                                    Text("描述会作为官方支持的文本前缀发送，例如“清亮、亲切、语速平缓”。")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                if controller.mode == .reference {
-                                    HStack {
-                                        Button { controller.chooseReference() } label: {
-                                            Label(controller.referenceURL?.lastPathComponent ?? "选择参考 WAV", systemImage: "doc.waveform")
-                                        }
-                                        if controller.referenceURL != nil {
-                                            Button { controller.referenceURL = nil } label: {
-                                                Image(systemName: "xmark.circle.fill")
-                                            }.buttonStyle(.plain).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Text("WAV 最大 5 MiB。请只使用自己录制或已获授权的参考音频。")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    TextField("参考录音逐字稿（可选；不确定时留空）", text: $controller.referenceText, axis: .vertical)
-                                        .textFieldStyle(.roundedBorder).lineLimit(2...4)
-                                    Toggle("参考音频降噪", isOn: $controller.denoise)
-                                }
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text("CFG 引导强度：\(String(format: "%.1f", controller.cfgValue))")
-                                    Slider(value: $controller.cfgValue, in: 0.5...4.0, step: 0.1)
-                                }
-                                Toggle("输入文本规范化", isOn: $controller.normalize)
-                            }.padding(.top, 4)
-                        }
-                    }.frame(maxWidth: .infinity)
-                    VStack(alignment: .leading, spacing: 18) {
-                        GroupBox("生成与 Mac 试听") {
-                            VStack(alignment: .leading, spacing: 13) {
-                                Button { Task { await controller.generate() } } label: {
-                                    Label(controller.busy ? "正在生成…" : "生成语音", systemImage: "sparkles")
-                                }.buttonStyle(.borderedProminent).disabled(controller.busy || controller.sending)
-                                if controller.busy { ProgressView().controlSize(.small) }
-                                if controller.generatedURL != nil {
-                                    Text(controller.generatedDetail).font(.callout).monospacedDigit()
-                                    HStack {
-                                        Button { controller.togglePlayback() } label: {
-                                            Label(controller.playing ? "暂停" : "播放", systemImage: controller.playing ? "pause.fill" : "play.fill")
-                                        }
-                                        Button { controller.exportWAV() } label: {
-                                            Label("导出 WAV", systemImage: "square.and.arrow.up")
-                                        }
-                                    }
-                                }
-                                Text(controller.status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                                if let error = controller.error { ErrorBanner(message: error) }
-                            }.padding(.top, 4)
-                        }
-                        GroupBox("小屏试播") {
-                            VStack(alignment: .leading, spacing: 12) {
-                                TextField("小屏 IP", text: $controller.displayIP).textFieldStyle(.roundedBorder)
-                                Button { Task { await controller.sendToDisplay() } } label: {
-                                    Label(controller.sending ? "正在发送…" : "发送到小屏", systemImage: "speaker.wave.2")
-                                }.disabled(controller.generatedURL == nil || controller.busy || controller.sending)
-                                if controller.sending { ProgressView().controlSize(.small) }
-                                Text("发送已生成的音频，不重新调用 VoxCPM2。ACK 只代表传输与播放回执。")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }.padding(.top, 4)
-                        }
-                        GroupBox("接口说明") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("默认音色：使用 VoxCPM2 default。")
-                                Text("设计音色：使用文字描述声音，不需要参考音频。")
-                                Text("模仿参考音：上传 WAV；逐字稿留空时使用普通克隆。")
-                                Link("查看 ModelBest 官方 API 文档", destination: URL(string: "https://platform.modelbest.cn/console/docs/api/audio")!)
-                            }.font(.caption).foregroundStyle(.secondary).padding(.top, 4)
-                        }
-                    }.frame(maxWidth: .infinity)
+                    }
                 }
-            }.padding(28).frame(maxWidth: 1100)
+                HStack(spacing: 12) {
+                    Button { Task { await controller.generate() } } label: {
+                        Label(controller.busy ? "正在生成…" : "生成语音", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(controller.busy || controller.sending)
+                    Button { controller.togglePlayback() } label: {
+                        Label(controller.playing ? "暂停" : "播放", systemImage: controller.playing ? "pause.fill" : "play.fill")
+                    }
+                    .disabled(controller.generatedURL == nil)
+                    Button("导出 WAV", action: controller.exportWAV)
+                        .disabled(controller.generatedURL == nil)
+                    if controller.busy { ProgressView().controlSize(.small) }
+                }
+                if controller.generatedURL != nil {
+                    Text(controller.generatedDetail).font(.callout).monospacedDigit()
+                }
+                GroupBox("发送到小屏") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField("小屏 IP", text: $controller.displayIP).textFieldStyle(.roundedBorder)
+                        Button { Task { await controller.sendToDisplay() } } label: {
+                            Label(controller.sending ? "正在发送…" : "发送到小屏", systemImage: "speaker.wave.2")
+                        }
+                        .disabled(controller.generatedURL == nil || controller.busy || controller.sending)
+                        if controller.sending { ProgressView().controlSize(.small) }
+                        Text("发送同一段 WAV，不重新调用模型。现场听感以小屏实际播放为准。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text(controller.status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let error = controller.error { ErrorBanner(message: error) }
+            }
+            .padding(28).frame(maxWidth: 760)
         }
         .onAppear { controller.configure(dataDirectory: store.dataDirectory) }
         .onChange(of: store.dataDirectory) { _, directory in controller.configure(dataDirectory: directory) }
