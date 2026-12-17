@@ -171,7 +171,7 @@ struct LiveView: View {
                         } else {
                             VStack(spacing: 14) {
                                 ProgressView().tint(.white)
-                                Image(systemName: "bird")
+                                Image(systemName: isHamster ? "pawprint" : "bird")
                                     .font(.system(size: 40, weight: .light))
                                     .foregroundStyle(.white.opacity(0.65))
                                 Text("正在等待摄像头画面")

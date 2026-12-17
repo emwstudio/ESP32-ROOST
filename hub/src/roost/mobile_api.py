@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
+from .hamster import hamster_details_from_raw
 from .storage import Storage
 
 
@@ -242,10 +243,18 @@ class MobileAPIServer:
             finally:
                 storage.close()
         for visit in visits:
-            visit["evidence"] = _model_evidence(visit.pop("raw_json", ""))
+            raw_json = visit.pop("raw_json", "")
+            if self.scene == "hamster":
+                details = hamster_details_from_raw(raw_json)
+                visit["evidence"] = details.get("evidence", "")
+                visit["location"] = details.get("location")
+                visit["activity"] = details.get("activity")
+                visit["uncertainty"] = details.get("uncertainty") or None
+            else:
+                visit["evidence"] = _model_evidence(raw_json)
             available = self._recording_path(visit["id"]) is not None
             visit["recording_url"] = f"/api/v0.2/recordings/{visit['id']}.mp4" if available else None
-            empty_subjects = {"subject_ids": None, "subject_names": None, "subject_behaviors": None} if self.scene == "balcony" else {"subject_ids": [], "subject_names": [], "subject_behaviors": []}
+            empty_subjects = {"subject_ids": None, "subject_names": None, "subject_behaviors": None} if self.scene != "cage" else {"subject_ids": [], "subject_names": [], "subject_behaviors": []}
             visit.update(subjects_by_event.get(visit["id"], empty_subjects))
         return {
             "scene": self.scene,

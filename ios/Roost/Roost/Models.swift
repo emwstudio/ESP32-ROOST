@@ -112,6 +112,8 @@ struct Visit: Decodable, Identifiable, Hashable {
     let model: String?
     let latencySeconds: Double?
     let evidence: String
+    let location: String?
+    let activity: String?
     let recordingUrl: String?
     let subjectIds: [String]?
     let subjectNames: [String]?
@@ -122,7 +124,25 @@ struct Visit: Decodable, Identifiable, Hashable {
         return name
     }
 
+    var hamsterLocationName: String {
+        guard let location, !location.isEmpty, !["unknown", "null", "未知", "不确定"].contains(location.lowercased()) else {
+            return "具体位置待确认"
+        }
+        return location
+    }
+
+    var hamsterActivityName: String {
+        let names = [
+            "running": "跑动", "climbing": "攀爬", "exploring": "探索",
+            "eating": "进食", "drinking": "饮水", "grooming": "梳理",
+            "resting": "休息", "other": "活动",
+        ]
+        guard let activity, !activity.isEmpty, activity != "unknown" else { return "具体动作待确认" }
+        return activity.split(separator: ",").map { names[String($0)] ?? "具体动作待确认" }.joined(separator: "、")
+    }
+
     var speciesName: String {
+        if candidateSpecies == "仓鼠" { return "仓鼠" }
         if let subjectNames {
             return subjectNames.isEmpty ? "身份待确认的小鸟" : subjectNames.joined(separator: "、")
         }

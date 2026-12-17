@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from .behavior import Behavior, BehaviorObservation, FoodAmountLevel, analyze_behavior
-from .hamster import analyze_hamster, hamster_alert_text
+from .hamster import analyze_hamster, hamster_alert_text, has_confirmed_hamster
 from .cage import analyze_cage, has_reviewable_behavior, primary_cage_observation
 from .latency import LatencyTracker
 from .media import MediaPipeline
@@ -66,6 +66,7 @@ class RoostService:
         self.visit_jobs = {}
         self.visit_started_at = {}
         self.alerted_visits = set()
+        self.alert_lock = threading.Lock()
         self.event_path = record_dir / "events.jsonl"
         self.event_lock = threading.Lock()
         self.stop_event = threading.Event()
@@ -488,13 +489,14 @@ class RoostService:
             image.unlink(missing_ok=True)
 
     def send_bird_alert(self, candidate_id: str, observation: BehaviorObservation) -> None:
-        if self.scene == "hamster" and hamster_alert_text(observation) is None:
+        if self.scene == "hamster" and not has_confirmed_hamster(observation):
             self.record("arrival_not_confirmed", candidate_id=candidate_id)
             return
-        if self.event_only:
-            if candidate_id in self.alerted_visits:
-                return
-            self.alerted_visits.add(candidate_id)
+        if self.event_only or self.scene == "hamster":
+            with self.alert_lock:
+                if candidate_id in self.alerted_visits:
+                    return
+                self.alerted_visits.add(candidate_id)
         behavior_names = {
             "eating": "Eating",
             "drinking": "Drinking",
@@ -532,7 +534,7 @@ class RoostService:
                 if observation.bird_present:
                     self.send_bird_alert(visit_id, observation)
                 return observation
-            if observation.bird_present is False:
+            if observation.bird_present is False or (self.scene == "hamster" and not has_confirmed_hamster(observation)):
                 self.record("candidate_rejected", candidate_id=candidate_id, clip=str(video))
                 return observation
             started_at = datetime.fromtimestamp(candidate.started_at, timezone.utc).isoformat()
@@ -600,11 +602,17 @@ class RoostService:
                 failed_segments=sum(observation is None for observation in observations),
                 bird_present=[observation.bird_present if observation is not None else None for observation in observations],
             )
+            if self.scene == "hamster" and not any(has_confirmed_hamster(item) for item in observations):
+                self.record("visit_discarded", visit_id=visit_id, reason="no_confirmed_hamster")
+                return
             if not should_keep_visit(observations):
                 self.record("visit_discarded", visit_id=visit_id, reason="all_segments_no_bird")
                 return
-            primary = next((item for item in observations if item is not None and item.bird_present and item.species_zh), None)
-            primary = primary or next((item for item in observations if item is not None and item.bird_present is not False), None)
+            if self.scene == "hamster":
+                primary = next((item for item in observations if has_confirmed_hamster(item)), None)
+            else:
+                primary = next((item for item in observations if item is not None and item.bird_present and item.species_zh), None)
+                primary = primary or next((item for item in observations if item is not None and item.bird_present is not False), None)
             if primary is None:
                 primary = BehaviorObservation(
                     behavior=Behavior.UNKNOWN,
@@ -625,7 +633,7 @@ class RoostService:
                 primary = replace(
                     primary,
                     evidence="\n".join(dict.fromkeys(item.evidence for item in observations if item is not None and item.evidence)),
-                    uncertainty="\n".join(dict.fromkeys(item.uncertainty for item in observations if item is not None and item.uncertainty)) or "同一趟到访的分析已合并；鸟种仍需结合录像复核。",
+                    uncertainty="\n".join(dict.fromkeys(item.uncertainty for item in observations if item is not None and item.uncertainty)) or ("同一趟活动的分析已合并；位置和动作仍需结合录像复核。" if self.scene == "hamster" else "同一趟到访的分析已合并；鸟种仍需结合录像复核。"),
                     latency_seconds=sum(item.latency_seconds for item in observations if item is not None),
                     usage=None,
                     raw_response={"segments": [item.to_dict(include_raw=True) if item is not None else None for item in observations]},
@@ -738,11 +746,14 @@ class RoostService:
                 candidate_id, observation = item
                 self.play_alert(candidate_id, observation)
             except Exception as exc:
-                self.record("speech_error", error=str(exc))
+                self.record("speech_error", candidate_id=candidate_id, error=str(exc))
             finally:
                 self.speech_queue.task_done()
 
     def play_alert(self, candidate_id: str, observation: BehaviorObservation) -> None:
+        reference_audio = self.record_dir.parent / "audio" / "MOSS.wav"
+        if self.scene == "hamster" and not reference_audio.is_file():
+            raise FileNotFoundError(f"MOSS reference audio does not exist: {reference_audio}")
         key_material = f"{ALERT_COPY_VERSION}|{observation.species_zh}|{observation.behavior.value}"
         if self.scene == "hamster":
             key_material += f"|{getattr(observation, 'location', '')}|{getattr(observation, 'activity', '')}"
@@ -793,7 +804,7 @@ class RoostService:
             audio_path.with_suffix(".txt").write_text(text, encoding="utf-8")
             pcm = synthesize_alert(
                 text, audio_path,
-                reference_audio=self.record_dir.parent / "audio" / "MOSS.wav" if self.scene == "hamster" else None,
+                reference_audio=reference_audio if self.scene == "hamster" else None,
                 reference_text=MOSS_REFERENCE_TEXT if self.scene == "hamster" else None,
             )
         audio_id = uuid.uuid4().int & 0x7FFFFFFF

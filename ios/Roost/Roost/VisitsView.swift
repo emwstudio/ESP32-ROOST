@@ -26,10 +26,10 @@ struct VisitsView: View {
                         LazyVStack(spacing: 14) {
                             ForEach(snapshot.visits) { visit in
                                 NavigationLink(value: visit.id) {
-                                    VisitCard(visit: visit, recordingURL: visit.recordingUrl.flatMap { try? client.url($0) })
+                                    VisitCard(visit: visit, recordingURL: visit.recordingUrl.flatMap { try? client.url($0) }, isHamster: snapshot.scene == "hamster")
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityHint("查看录像和鸟类行为详情")
+                                .accessibilityHint("查看录像和观察详情")
                             }
                         }
                         .padding(20)
@@ -41,7 +41,7 @@ struct VisitsView: View {
             .navigationTitle(store.snapshot?.scene == "hamster" ? "仓鼠动态" : "行为动态")
             .navigationDestination(for: String.self) { id in
                 if let visit = store.snapshot?.visits.first(where: { $0.id == id }) {
-                    VisitDetailView(visit: visit)
+                    VisitDetailView(visit: visit, scene: store.snapshot?.scene ?? "balcony")
                 } else {
                     RoostEmptyView(title: "记录已更新", message: "返回录像列表，刷新后查看最新到访。", symbol: "film")
                 }
@@ -53,6 +53,7 @@ struct VisitsView: View {
 private struct VisitCard: View {
     let visit: Visit
     let recordingURL: URL?
+    let isHamster: Bool
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -70,7 +71,7 @@ private struct VisitCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 VStack(alignment: .leading, spacing: 5) {
-                    Label(visit.behaviorName, systemImage: "bird")
+                    Label(isHamster ? visit.hamsterActivityName : visit.behaviorName, systemImage: isHamster ? "pawprint" : "bird")
                         .fixedSize(horizontal: false, vertical: true)
                     Label(durationText(visit.durationSeconds), systemImage: "clock")
                 }
@@ -134,6 +135,7 @@ private struct RecordingThumbnail: View {
 struct VisitDetailView: View {
     @EnvironmentObject private var client: APIClient
     let visit: Visit
+    let scene: String
     @State private var player: AVPlayer?
     @State private var isPlaying = false
 
@@ -195,14 +197,14 @@ struct VisitDetailView: View {
                         Text(latin)
                             .font(.subheadline.italic())
                             .foregroundStyle(.secondary)
-                    } else if visit.subjectNames != nil {
-                        Text("每只鸟的品种候选见直播状态卡；小白、小黑是按羽色命名的身份。")
+                    } else if scene == "cage", visit.subjectNames != nil {
+                        Text("小白、小黑是按羽色命名的身份，品种需结合画面复核。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if visit.needsReview {
-                        Label("这是模型候选，仍需人工复核，不代表已确认鸟种。", systemImage: "exclamationmark.circle")
+                        Label(scene == "hamster" ? "位置和动作由模型判断，请结合录像复核。" : "这是模型候选，仍需人工复核，不代表已确认鸟种。", systemImage: "exclamationmark.circle")
                             .font(.footnote)
                             .foregroundStyle(RoostTheme.orange)
                             .fixedSize(horizontal: false, vertical: true)
@@ -213,13 +215,18 @@ struct VisitDetailView: View {
                     DetailRow(label: "开始时间", value: visit.arrivalText)
                     DetailRow(label: "结束时间", value: visit.departureText)
                     DetailRow(label: "片段时长", value: durationText(visit.durationSeconds))
-                    DetailRow(label: "行为", value: visit.behaviorName)
-                    if visit.subjectNames != nil {
+                    if scene == "hamster" {
+                        DetailRow(label: "位置", value: visit.hamsterLocationName)
+                        DetailRow(label: "动作", value: visit.hamsterActivityName)
+                    } else {
+                        DetailRow(label: "行为", value: visit.behaviorName)
+                    }
+                    if scene == "cage", visit.subjectNames != nil {
                         DetailRow(label: "统计口径", value: "可见行为事件")
                         Text("同一趟活动中的同一种行为只计一次。次数是保守下限，不代表摄入量。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    } else {
+                    } else if scene != "hamster" {
                         DetailRow(label: "食量估算", value: visit.estimatedFoodG.map { String(format: "%.1f 克", $0) } ?? "未估算")
                         Text("没有可靠标定时，不会通过视觉画面强行换算食量克数。")
                             .font(.caption)
@@ -254,7 +261,7 @@ struct VisitDetailView: View {
             .padding(20)
         }
         .background(RoostTheme.background)
-        .navigationTitle("行为详情")
+        .navigationTitle(scene == "hamster" ? "观察详情" : "行为详情")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard let recordingUrl = visit.recordingUrl, let url = try? client.url(recordingUrl) else { return }

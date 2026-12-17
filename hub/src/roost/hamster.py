@@ -1,6 +1,7 @@
 import argparse
 import json
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
@@ -95,12 +96,90 @@ def analyze_hamster(client: ModelBestClient, source: Union[Path, Sequence[Path]]
     return hamster_observation_from_response(response)
 
 
+def has_confirmed_hamster(observation) -> bool:
+    return (
+        observation is not None
+        and observation.bird_present is True
+        and bool(observation.evidence.strip())
+        and getattr(observation, "activity", None) in ACTIVITY_BEHAVIOR
+    )
+
+
+def hamster_details_from_raw(raw_json: str) -> dict:
+    try:
+        raw = json.loads(raw_json)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    segments = raw.get("segments")
+    if isinstance(segments, list):
+        observations = []
+        for segment in segments:
+            if not isinstance(segment, dict):
+                continue
+            segment = dict(segment)
+            segment["present"] = segment.get("bird_present")
+            response = ModelResponse("stored", 0, {"choices": [{"message": {"content": json.dumps(segment, ensure_ascii=False)}}]})
+            observation = hamster_observation_from_response(response)
+            if has_confirmed_hamster(observation):
+                observations.append(observation)
+    else:
+        if not raw.get("choices"):
+            raw = dict(raw)
+            raw["present"] = raw.get("bird_present", raw.get("present"))
+        response = ModelResponse("stored", 0, raw if raw.get("choices") else {"choices": [{"message": {"content": json.dumps(raw, ensure_ascii=False)}}]})
+        observation = hamster_observation_from_response(response)
+        observations = [observation] if has_confirmed_hamster(observation) else []
+    if not observations:
+        return {}
+    return {
+        "location": "；".join(dict.fromkeys(observation.location for observation in observations)),
+        "activity": ",".join(dict.fromkeys(observation.activity for observation in observations)),
+        "evidence": "\n".join(dict.fromkeys(observation.evidence for observation in observations)),
+        "uncertainty": "\n".join(dict.fromkeys(observation.uncertainty for observation in observations if observation.uncertainty)),
+    }
+
+
+def validate_offline_paths(record_dir: Path, database: Path) -> Path:
+    record_dir = Path(record_dir)
+    database = Path(database)
+    root = record_dir.parent.resolve()
+    if root.name == "data":
+        raise ValueError("Offline hamster verification cannot use the formal data directory")
+    if record_dir.is_symlink() or database.is_symlink():
+        raise ValueError("Offline hamster paths cannot be symbolic links")
+    try:
+        database.resolve().relative_to(root)
+    except ValueError as exc:
+        raise ValueError("Offline database must stay inside the recording root") from exc
+    if not database.exists():
+        return root
+    try:
+        with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as connection:
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if "bird_observations" in tables and connection.execute("SELECT COUNT(*) FROM bird_observations").fetchone()[0]:
+                raise ValueError("Offline database contains bird observations")
+            for table in ("visits", "daily_summaries"):
+                if table not in tables:
+                    continue
+                columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+                if "scene" not in columns:
+                    if connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]:
+                        raise ValueError("Offline database contains records without a hamster scene")
+                    continue
+                scenes = {row[0] for row in connection.execute(f"SELECT DISTINCT scene FROM {table}")}
+                if scenes - {"hamster"}:
+                    raise ValueError("Offline database contains another observation scene")
+    except sqlite3.Error as exc:
+        raise ValueError(f"Cannot verify the offline database: {exc}") from exc
+    return root
+
+
 def hamster_alert_text(observation: BehaviorObservation) -> Optional[str]:
-    if observation.bird_present is not True or not observation.evidence.strip():
+    if not has_confirmed_hamster(observation):
         return None
-    activity = getattr(observation, "activity", None)
-    if activity is None:
-        return None
+    activity = observation.activity
     location = _optional_text(getattr(observation, "location", None))
     if location is None or location.casefold() in {"unknown", "null", "未知", "不确定"}:
         location = "视野内"
@@ -115,6 +194,7 @@ def hamster_alert_text(observation: BehaviorObservation) -> Optional[str]:
 
 
 def run_hamster_file(service, video: Path, *, reference_audio: Optional[Path] = None, alert: bool = True, serve: bool = False, port: int = 8770) -> dict:
+    validate_offline_paths(service.record_dir, service.database)
     video = Path(video)
     if not video.is_file():
         raise FileNotFoundError(f"Video does not exist: {video}")
@@ -130,7 +210,7 @@ def run_hamster_file(service, video: Path, *, reference_audio: Optional[Path] = 
         service.record("offline_hamster_analysis", observation=observation.to_dict())
         visit_id = None
         clip_path = None
-        if observation.bird_present is True and hamster_alert_text(observation) is not None:
+        if has_confirmed_hamster(observation):
             visit_id = uuid.uuid4().hex
             clip_path = service.record_dir / f"{visit_id}.mp4"
             shutil.copyfile(video, clip_path)
@@ -182,6 +262,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8770)
     parser.add_argument("--seconds", type=float, default=0)
     args = parser.parse_args()
+    validate_offline_paths(args.record_dir, args.database)
     service = RoostService(args.display_ip, args.record_dir, database=args.database, scene="hamster", source=args.video)
     try:
         result = run_hamster_file(

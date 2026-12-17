@@ -64,6 +64,25 @@ struct ModelChecks {
         require(RoostDates.relative(nil) == "等待清晰画面", "an unseen bird cannot be presented as healthy or absent")
         let now = RoostDates.date("2026-12-15T13:00:00Z")!
         require(RoostDates.relative("2026-12-15T12:55:00Z", now: now) == "5 分钟前", "recent visibility must be derived from its timestamp")
+
+        let hamster = #"""
+        {"scene":"hamster","visits":[{
+          "id":"hamster-1","clip_path":"live/hamster-1.mp4",
+          "started_at":"2026-12-15T08:00:00+00:00","ended_at":"2026-12-15T08:00:08+00:00",
+          "duration_seconds":8.0,"species_zh":"仓鼠","species_latin":null,
+          "behavior":"other","uncertainty":null,"estimated_food_g":null,
+          "food_amount_level":"unknown","estimate_basis":"不估计摄入量","status":"analyzed",
+          "created_at":"2026-12-15T08:00:10+00:00","model":"MiniCPM-V","latency_seconds":1.2,
+          "evidence":"仓鼠前爪攀在绿色容器边缘","location":"绿色容器边缘","activity":"climbing",
+          "recording_url":null,"subject_ids":null,"subject_names":null,"subject_behaviors":null
+        }],"summaries":[],"stats":{"visit_count":1,"candidate_species_count":1,"total_duration_seconds":8.0,"behavior_counts":{},"species_counts":{}}}
+        """#
+        let hamsterSnapshot = try decoder.decode(Snapshot.self, from: Data(hamster.utf8))
+        let hamsterVisit = hamsterSnapshot.visits[0]
+        require(hamsterVisit.speciesName == "仓鼠", "a hamster must not become an unknown bird")
+        require(hamsterVisit.subjectNames == nil, "hamster must not have bird subjects")
+        require(hamsterVisit.hamsterLocationName == "绿色容器边缘", "hamster location must survive decoding")
+        require(hamsterVisit.hamsterActivityName == "攀爬", "hamster activity must use activity semantics")
         print("Cage and legacy snapshot models: all checks passed")
     }
 }

@@ -1,16 +1,21 @@
+import hashlib
 import http.client
 import json
+import sqlite3
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 import wave
 from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from roost.hamster import hamster_observation_from_response, run_hamster_file
+from roost.hamster import hamster_observation_from_response, main as hamster_main, run_hamster_file
 from roost.modelbest import ModelResponse
 from roost.service import RoostService
 
@@ -32,8 +37,10 @@ class FakeBuffer:
 
     def __init__(self):
         self.closed = False
+        self.encoded = False
 
     def encode(self, output, audio):
+        self.encoded = True
         output.write_bytes(b"test mp4")
 
     def close(self):
@@ -122,6 +129,81 @@ class HamsterServiceTests(unittest.TestCase):
         self.assertEqual(len(texts), 1)
         self.assertIn("绿色垃圾桶边缘攀爬", texts[0].read_text())
 
+    def test_invalid_observations_never_reach_recording(self):
+        invalid = {
+            "null-present": observation(present=None),
+            "invalid-activity": replace(observation(), activity=None),
+            "empty-evidence": replace(observation(), evidence=" "),
+            "analysis-failure": None,
+        }
+        for name, value in invalid.items():
+            with self.subTest(name=name):
+                future = Future()
+                future.set_result(value)
+                buffered = FakeBuffer()
+                self.service.finish_visit(name, self.candidate, buffered, [future], self.candidate.started_at, FakeAudio())
+                self.assertFalse(buffered.encoded)
+                self.assertEqual(self.service.storage.visits(), [])
+
+    def test_source_mode_rejects_invalid_observations_before_indexing(self):
+        self.service.event_only = False
+        for name, value in (
+            ("null-present", observation(present=None)),
+            ("invalid-activity", replace(observation(), activity=None)),
+            ("empty-evidence", replace(observation(), evidence=" ")),
+        ):
+            with self.subTest(name=name):
+                with patch("roost.service.analyze_hamster", return_value=value), \
+                     patch.object(self.service, "encode_candidate", return_value=Path(self.temporary.name) / "candidate.mp4"):
+                    self.service.analyze_candidate(name, self.candidate, name)
+                self.assertEqual(self.service.storage.visits(), [])
+
+    def test_same_visit_alert_is_atomic_across_analysis_workers(self):
+        started = threading.Barrier(3)
+        class SlowVisits(set):
+            def __contains__(self, item):
+                present = super().__contains__(item)
+                time.sleep(0.1)
+                return present
+
+        self.service.alerted_visits = SlowVisits()
+        errors = []
+        def alert():
+            started.wait(timeout=2)
+            try:
+                self.service.send_bird_alert("visit-shared", observation())
+            except Exception as exc:
+                errors.append(exc)
+        workers = [threading.Thread(target=alert) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        started.wait(timeout=2)
+        for worker in workers:
+            worker.join(timeout=3)
+        self.assertFalse(errors)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.service.control.sendto.assert_called_once()
+        self.alert.assert_called_once()
+
+    def test_cached_alert_still_requires_moss_reference(self):
+        root = Path(self.temporary.name)
+        key = hashlib.sha256(b"3|\xe4\xbb\x93\xe9\xbc\xa0|other|\xe7\xbb\xbf\xe8\x89\xb2\xe5\x9e\x83\xe5\x9c\xbe\xe6\xa1\xb6\xe8\xbe\xb9\xe7\xbc\x98|climbing").hexdigest()[:16]
+        with wave.open(str(root / "audio" / "cache" / f"{key}.wav"), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+            wav.writeframes(b"\x00\x00" * 160)
+        (root / "audio" / "MOSS.wav").unlink()
+        with patch("roost.service.synthesize_alert") as synthesis, \
+             patch("roost.service.send_audio_udp", return_value=210) as send:
+            with self.assertRaises(FileNotFoundError):
+                self.service.play_alert("visit-1", observation())
+        synthesis.assert_not_called()
+        send.assert_not_called()
+        content = self.service.event_path.read_text() if self.service.event_path.exists() else ""
+        events = [json.loads(line) for line in content.splitlines()]
+        self.assertFalse(any(event["event"] == "speech_played" for event in events))
+
     def test_offline_video_keeps_audio_and_uses_isolated_snapshot(self):
         root = Path(self.temporary.name)
         source = root / "jerry.mp4"
@@ -174,6 +256,45 @@ class HamsterServiceTests(unittest.TestCase):
                 self.assertIsNone(service.media.microphone)
             finally:
                 service.stop()
+
+
+class OfflineIsolationTests(unittest.TestCase):
+    def invoke(self, root, database):
+        argv = [
+            "roost-hamster", "--video", str(root / "jerry.mp4"),
+            "--record-dir", str(root / "data" / "live") if database is None else str(root / "offline" / "live"),
+            "--database", str(root / "data" / "roost.db") if database is None else str(database),
+        ]
+        with patch("roost.service.RoostService") as service, patch.object(sys, "argv", argv):
+            with self.assertRaises(ValueError):
+                hamster_main()
+        service.assert_not_called()
+
+    def test_offline_rejects_formal_data_layout_before_construction(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.invoke(root, None)
+            self.assertFalse((root / "data").exists())
+
+    def test_offline_database_must_stay_inside_offline_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.invoke(root, root / "elsewhere" / "roost.db")
+            self.assertFalse((root / "offline").exists())
+            self.assertFalse((root / "elsewhere").exists())
+
+    def test_offline_rejects_database_with_another_scene(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "offline" / "roost.db"
+            database.parent.mkdir()
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE visits (scene TEXT)")
+                connection.execute("INSERT INTO visits VALUES ('cage')")
+            self.invoke(root, database)
+            self.assertFalse((root / "offline" / "live").exists())
+            with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as connection:
+                self.assertEqual(connection.execute("SELECT scene FROM visits").fetchall(), [("cage",)])
 
 
 if __name__ == "__main__":

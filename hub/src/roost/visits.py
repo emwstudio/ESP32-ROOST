@@ -85,7 +85,7 @@ def generate_daily_summary(client: ModelBestClient, storage: Storage, *, scene: 
     )
     response = client.chat_text(prompt, max_tokens=300)
     summary_date = datetime.now().date().isoformat()
-    storage.record_summary(summary_date, response.content, TEXT_MODEL)
+    storage.record_summary(summary_date, response.content, TEXT_MODEL, scene=scene)
     return response.content
 
 

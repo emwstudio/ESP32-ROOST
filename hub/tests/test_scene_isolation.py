@@ -6,8 +6,11 @@ from pathlib import Path
 
 from roost.cage import primary_cage_observation
 from roost.mobile_api import LatestFrame, MobileAPIServer
+from roost.modelbest import ModelResponse
 from roost.storage import Storage
+from roost.visits import generate_daily_summary
 from hub.tests.test_cage_service import TIME, END, observation, bird
+from hub.tests.test_hamster_service import observation as hamster_observation
 
 
 class SceneIsolationTests(unittest.TestCase):
@@ -46,6 +49,20 @@ class SceneIsolationTests(unittest.TestCase):
                 self.assertIsNone(balcony_snapshot["visits"][0]["subject_names"])
                 self.assertIsNone(balcony_snapshot["visits"][0]["subject_behaviors"])
                 self.assertEqual([summary["content"] for summary in balcony_snapshot["summaries"]], ["阳台旧日报"])
+                storage.record_visit("hamster-event", live / "hamster-event.mp4", TIME, END, 8, hamster_observation(), scene="hamster")
+                client = unittest.mock.Mock()
+                client.chat_text.return_value = ModelResponse("text-model", 0.1, {"choices": [{"message": {"content": "仓鼠日报"}}]})
+                self.assertEqual(generate_daily_summary(client, storage, scene="hamster"), "仓鼠日报")
+                server.scene = "hamster"
+                hamster_snapshot = snapshot()
+                visit = hamster_snapshot["visits"][0]
+                self.assertIsNone(visit["subject_names"])
+                self.assertIsNone(visit["subject_behaviors"])
+                self.assertEqual(visit["location"], "绿色垃圾桶边缘")
+                self.assertEqual(visit["activity"], "climbing")
+                self.assertEqual(visit["evidence"], "仓鼠前爪攀在容器边缘")
+                self.assertEqual([summary["content"] for summary in hamster_snapshot["summaries"]], ["仓鼠日报"])
+                self.assertEqual(hamster_snapshot["cage_subjects"], [])
             finally:
                 server.stop()
                 storage.close()
