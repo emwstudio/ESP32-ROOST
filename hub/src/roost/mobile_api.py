@@ -87,8 +87,8 @@ def _model_evidence(raw_json: str) -> str:
 
 class MobileAPIServer:
     def __init__(self, database: Path, record_dir: Path, frame_source: LatestFrame, host: str = "0.0.0.0", port: int = 8765, scene: str = "balcony") -> None:
-        if scene not in {"balcony", "cage"}:
-            raise ValueError("Scene must be balcony or cage")
+        if scene not in {"balcony", "cage", "hamster"}:
+            raise ValueError("Scene must be balcony, cage or hamster")
         self.scene = scene
         self.database = Path(database)
         self.record_dir = Path(record_dir).resolve()

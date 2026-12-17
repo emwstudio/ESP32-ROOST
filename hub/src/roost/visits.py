@@ -77,9 +77,10 @@ def generate_daily_summary(client: ModelBestClient, storage: Storage, *, scene: 
         storage.record_summary(datetime.now().date().isoformat(), response.content, TEXT_MODEL, scene=scene)
         return response.content
     records = storage.visits(scene=scene)
+    subject = "仓鼠观察" if scene == "hamster" else "喂鸟器观察"
     prompt = (
-        "根据这些结构化喂鸟器观察记录生成不超过100字的中文日报。"
-        "只使用记录中的物种、行为和时长，不补充克数或未发生的行为；不确定的内容要保留不确定性。记录："
+        f"根据这些结构化{subject}记录生成不超过100字的中文日报。"
+        "只使用记录中的物种、行为、位置和时长，不补充克数或未发生的行为；不确定的内容要保留不确定性。记录："
         + json.dumps(records, ensure_ascii=False)
     )
     response = client.chat_text(prompt, max_tokens=300)

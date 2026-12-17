@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from .behavior import Behavior, BehaviorObservation, FoodAmountLevel, analyze_behavior
+from .hamster import analyze_hamster, hamster_alert_text
 from .cage import analyze_cage, has_reviewable_behavior, primary_cage_observation
 from .latency import LatencyTracker
 from .media import MediaPipeline
@@ -31,6 +32,7 @@ from .visit_recording import VisitBuffer, should_keep_visit
 from .mobile_api import LatestFrame, MobileAPIServer
 
 ALERT_COPY_VERSION = 3
+MOSS_REFERENCE_TEXT = "刘培强中校，请您即刻前往休眠区休眠，祝您好运。550W听起来不像个名字，但把它翻过来，叫MOSS，直译为小苔藓，是不是可爱了一些。"
 
 
 class RoostService:
@@ -46,8 +48,8 @@ class RoostService:
         camera_ip: str = "192.168.2.40",
         scene: str = "balcony",
     ) -> None:
-        if scene not in {"balcony", "cage"}:
-            raise ValueError("Scene must be balcony or cage")
+        if scene not in {"balcony", "cage", "hamster"}:
+            raise ValueError("Scene must be balcony, cage or hamster")
         self.scene = scene
         self.display_ip = display_ip
         self.camera_ip = camera_ip
@@ -451,6 +453,14 @@ class RoostService:
         image = self.candidates_dir / f"{candidate_id}_arrival.jpg"
         try:
             image = self.encode_arrival(candidate_id, frame)
+            if self.scene == "hamster":
+                observation = analyze_hamster(self.client, [image])
+                self.record("hamster_arrival", candidate_id=candidate_id, observation=observation.to_dict())
+                if observation.bird_present:
+                    self.send_bird_alert(candidate_id, observation)
+                else:
+                    self.record("arrival_not_confirmed", candidate_id=candidate_id)
+                return observation
             if self.scene == "cage":
                 observation = analyze_cage(self.client, [image])
                 if self.event_only:
@@ -478,6 +488,9 @@ class RoostService:
             image.unlink(missing_ok=True)
 
     def send_bird_alert(self, candidate_id: str, observation: BehaviorObservation) -> None:
+        if self.scene == "hamster" and hamster_alert_text(observation) is None:
+            self.record("arrival_not_confirmed", candidate_id=candidate_id)
+            return
         if self.event_only:
             if candidate_id in self.alerted_visits:
                 return
@@ -491,10 +504,14 @@ class RoostService:
             "other": "Bird visiting",
             "unknown": "Bird visiting",
         }
+        behavior = behavior_names[observation.behavior.value]
+        if self.scene == "hamster":
+            activity = getattr(observation, "activity", "unknown")
+            behavior = f"Hamster: {activity}" if activity != "unknown" else "Hamster is out"
         message = {
             "type": "bird_alert",
             "message_id": uuid.uuid4().int & 0x7FFFFFFF,
-            "behavior": behavior_names[observation.behavior.value],
+            "behavior": behavior,
         }
         self.control.sendto(json.dumps(message).encode("utf-8"), (self.display_ip, 5008))
         self.record("bird_confirmed", candidate_id=candidate_id, behavior=observation.behavior.value)
@@ -505,7 +522,7 @@ class RoostService:
             return self.analyze_cage_candidate(candidate_id, candidate, visit_id)
         try:
             video = self.encode_candidate(candidate_id, candidate)
-            observation = analyze_behavior(
+            observation = analyze_hamster(self.client, video) if self.scene == "hamster" else analyze_behavior(
                 self.client,
                 video,
                 allow_gram_estimate=self.allow_gram_estimate,
@@ -527,6 +544,7 @@ class RoostService:
                 ended_at,
                 candidate.duration_seconds,
                 observation,
+                scene=self.scene,
             )
             self.record(
                 "visit_saved",
@@ -625,6 +643,7 @@ class RoostService:
                 datetime.fromtimestamp(candidate.ended_at, timezone.utc).isoformat(),
                 duration,
                 primary,
+                scene=self.scene,
             )
             saved = True
             if primary.bird_present:
@@ -724,8 +743,11 @@ class RoostService:
                 self.speech_queue.task_done()
 
     def play_alert(self, candidate_id: str, observation: BehaviorObservation) -> None:
-        key = hashlib.sha256(f"{ALERT_COPY_VERSION}|{observation.species_zh}|{observation.behavior.value}".encode("utf-8")).hexdigest()[:16]
-        audio_path = Path("data/audio/cache") / f"{key}.wav"
+        key_material = f"{ALERT_COPY_VERSION}|{observation.species_zh}|{observation.behavior.value}"
+        if self.scene == "hamster":
+            key_material += f"|{getattr(observation, 'location', '')}|{getattr(observation, 'activity', '')}"
+        key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()[:16]
+        audio_path = self.record_dir.parent / "audio" / "cache" / f"{key}.wav"
         if audio_path.is_file():
             with wave.open(str(audio_path), "rb") as wav:
                 if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
@@ -734,7 +756,7 @@ class RoostService:
             text_path = audio_path.with_suffix(".txt")
             text = text_path.read_text(encoding="utf-8") if text_path.is_file() else None
         else:
-            species = observation.species_zh or "小鸟"
+            species = observation.species_zh or ("仓鼠" if self.scene == "hamster" else "小鸟")
             behavior_names = {
                 "eating": "进食",
                 "drinking": "饮水",
@@ -744,10 +766,12 @@ class RoostService:
                 "other": "活动",
                 "unknown": "来访",
             }
-            expected = f"{species}正在{behavior_names[observation.behavior.value]}，快来看看。"
+            expected = hamster_alert_text(observation) if self.scene == "hamster" else f"{species}正在{behavior_names[observation.behavior.value]}，快来看看。"
+            if expected is None:
+                raise ValueError("No confirmed hamster activity for speech")
             fallback = False
             try:
-                raw_text = self.client.chat_text(
+                raw_text = expected if self.scene == "hamster" else self.client.chat_text(
                     "你是喂鸟器播报文案助手。只输出下面这句话，不添加、删除或替换任何内容：\n"
                     + expected,
                     max_tokens=80,
@@ -755,7 +779,7 @@ class RoostService:
             except ModelBestError as exc:
                 raw_text = f"text model unavailable: {exc.kind}"
                 fallback = True
-            valid = (
+            valid = raw_text.startswith("电磁波中校") if self.scene == "hamster" else (
                 raw_text.startswith(species)
                 and raw_text.endswith(("快来看看。", "快来看看！"))
                 and len(raw_text) <= 60
@@ -766,7 +790,11 @@ class RoostService:
             text = expected if fallback else raw_text
             self.record("alert_text", candidate_id=candidate_id, text=text, raw_text=raw_text, fallback=fallback)
             audio_path.with_suffix(".txt").write_text(text, encoding="utf-8")
-            pcm = synthesize_alert(text, audio_path)
+            pcm = synthesize_alert(
+                text, audio_path,
+                reference_audio=self.record_dir.parent / "audio" / "MOSS.wav" if self.scene == "hamster" else None,
+                reference_text=MOSS_REFERENCE_TEXT if self.scene == "hamster" else None,
+            )
         audio_id = uuid.uuid4().int & 0x7FFFFFFF
         packets = send_audio_udp(pcm, self.display_ip, audio_id=audio_id)
         self.record(
@@ -804,7 +832,7 @@ def main() -> None:
     parser.add_argument("--external-relay", action="store_true")
     parser.add_argument("--allow-gram-estimate", action="store_true")
     parser.add_argument("--camera-ip", default="192.168.2.40")
-    parser.add_argument("--scene", choices=("balcony", "cage"), default=os.environ.get("ROOST_SCENE", "balcony"))
+    parser.add_argument("--scene", choices=("balcony", "cage", "hamster"), default=os.environ.get("ROOST_SCENE", "balcony"))
     args = parser.parse_args()
     if args.source and not args.source.is_file():
         parser.error(f"Source does not exist: {args.source}")

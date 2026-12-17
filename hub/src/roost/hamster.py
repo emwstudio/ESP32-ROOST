@@ -1,4 +1,12 @@
+import argparse
+import json
+import shutil
+import subprocess
+import threading
+import time
+import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
@@ -104,3 +112,96 @@ def hamster_alert_text(observation: BehaviorObservation) -> Optional[str]:
     if action is None:
         return None
     return f"电磁波中校，观测到仓鼠在{location}{action}。目标活动已确认，请留意观察。"
+
+
+def run_hamster_file(service, video: Path, *, reference_audio: Optional[Path] = None, alert: bool = True, serve: bool = False, port: int = 8770) -> dict:
+    video = Path(video)
+    if not video.is_file():
+        raise FileNotFoundError(f"Video does not exist: {video}")
+    if reference_audio is not None:
+        if not reference_audio.is_file():
+            raise FileNotFoundError(f"Reference audio does not exist: {reference_audio}")
+        target = service.record_dir.parent / "audio" / "MOSS.wav"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if reference_audio.resolve() != target.resolve():
+            shutil.copyfile(reference_audio, target)
+    try:
+        observation = analyze_hamster(service.client, video)
+        service.record("offline_hamster_analysis", observation=observation.to_dict())
+        visit_id = None
+        clip_path = None
+        if observation.bird_present is True and hamster_alert_text(observation) is not None:
+            visit_id = uuid.uuid4().hex
+            clip_path = service.record_dir / f"{visit_id}.mp4"
+            shutil.copyfile(video, clip_path)
+            duration = float(subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", str(clip_path),
+            ], text=True).strip())
+            ended_at = datetime.now(timezone.utc)
+            started_at = ended_at - timedelta(seconds=duration)
+            service.storage.record_visit(
+                visit_id, clip_path, started_at.isoformat(), ended_at.isoformat(),
+                duration, observation, scene="hamster",
+            )
+            if alert:
+                service.audio_thread = threading.Thread(target=service.audio_loop, name="roost-offline-hamster-speech", daemon=True)
+                service.audio_thread.start()
+                service.send_bird_alert(visit_id, observation)
+                service.speech_queue.join()
+        actual_port = None
+        if serve:
+            service.mobile_api.host = "127.0.0.1"
+            service.mobile_api.port = port
+            actual_port = service.mobile_api.start()
+        return {
+            "observation": observation,
+            "visit_id": visit_id,
+            "clip_path": clip_path,
+            "database": service.database,
+            "port": actual_port,
+        }
+        if not serve:
+            service.stop()
+    except Exception:
+        service.stop()
+        raise
+
+
+def main() -> None:
+    from .service import RoostService
+
+    parser = argparse.ArgumentParser(prog="roost-hamster")
+    parser.add_argument("--video", type=Path, required=True)
+    parser.add_argument("--record-dir", type=Path, default=Path(".ios-build/hamster-runtime/live"))
+    parser.add_argument("--database", type=Path, default=Path(".ios-build/hamster-runtime/roost.db"))
+    parser.add_argument("--display-ip", default="192.168.2.34")
+    parser.add_argument("--reference-audio", type=Path, default=Path("data/audio/MOSS.wav"))
+    parser.add_argument("--no-alert", action="store_true")
+    parser.add_argument("--serve", action="store_true")
+    parser.add_argument("--port", type=int, default=8770)
+    parser.add_argument("--seconds", type=float, default=0)
+    args = parser.parse_args()
+    service = RoostService(args.display_ip, args.record_dir, database=args.database, scene="hamster")
+    try:
+        result = run_hamster_file(
+            service, args.video,
+            reference_audio=args.reference_audio,
+            alert=not args.no_alert,
+            serve=args.serve, port=args.port,
+        )
+        print(json.dumps({**result, "observation": result["observation"].to_dict()}, ensure_ascii=False, default=str))
+        if args.serve:
+            if args.seconds:
+                service.stop_event.wait(args.seconds)
+            else:
+                while not service.stop_event.wait(1):
+                    pass
+    except KeyboardInterrupt:
+        pass
+    finally:
+        service.stop()
+
+
+if __name__ == "__main__":
+    main()

@@ -134,7 +134,7 @@ class Storage:
         scene: str = "balcony",
         cage_event_id: Optional[str] = None,
     ) -> None:
-        if scene not in {"balcony", "cage"}:
+        if scene not in {"balcony", "cage", "hamster"}:
             raise ValueError("Unknown observation scene")
         status = "needs_review" if observation.uncertainty else "analyzed"
         try:
@@ -356,7 +356,7 @@ class Storage:
         return [dict(zip(columns, row)) for row in rows]
 
     def record_summary(self, summary_date: str, content: str, model: str, *, scene: str = "balcony") -> None:
-        if scene not in {"balcony", "cage"}:
+        if scene not in {"balcony", "cage", "hamster"}:
             raise ValueError("Unknown observation scene")
         with self.lock, self.connection:
             self.connection.execute(
