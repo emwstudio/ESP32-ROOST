@@ -1,0 +1,104 @@
+[
+  {
+    "name": "repeated_segments",
+    "visits": [
+      {
+        "id": "repeat",
+        "ended_at": "2026-12-17T14:00:00+00:00",
+        "duration_seconds": 8,
+        "observations": [
+          {"location": "绿色容器边缘", "activity": "climbing", "evidence": "仓鼠前爪攀在绿色容器边缘"},
+          {"location": "绿色容器边缘", "activity": "climbing", "evidence": "仓鼠前爪攀在绿色容器边缘"}
+        ]
+      }
+    ],
+    "expected": {
+      "total_appearances": 1,
+      "insufficient_data": true,
+      "last_seen_at": "2026-12-17T14:00:00+00:00",
+      "zones": [{"name": "绿色容器边缘", "visits": 1, "seconds": 8, "role": "观察位置"}],
+      "paths": [],
+      "recommendation_titles": ["继续观察"],
+      "summary_zone": null
+    }
+  },
+  {
+    "name": "multiple_locations",
+    "visits": [
+      {
+        "id": "multi-1",
+        "ended_at": "2026-12-17T14:00:00+00:00",
+        "duration_seconds": 6,
+        "observations": [
+          {"location": "红色包装袋旁", "activity": "exploring", "evidence": "仓鼠从红色包装袋旁出现，爬向绿色容器边缘"},
+          {"location": "绿色容器边缘", "activity": "climbing", "evidence": "仓鼠前爪攀在绿色容器边缘"}
+        ]
+      },
+      {
+        "id": "multi-2",
+        "ended_at": "2026-12-17T14:20:00+00:00",
+        "duration_seconds": 8,
+        "observations": [
+          {"location": "红色包装袋旁", "activity": "exploring", "evidence": "仓鼠从红色包装袋旁出现，爬向绿色容器边缘"},
+          {"location": "绿色容器边缘", "activity": "climbing", "evidence": "仓鼠前爪攀在绿色容器边缘"}
+        ]
+      },
+      {
+        "id": "multi-3",
+        "ended_at": "2026-12-17T14:40:00+00:00",
+        "duration_seconds": 5,
+        "observations": [
+          {"location": "红色包装袋旁", "activity": "exploring", "evidence": "仓鼠在红色包装袋旁停留"}
+        ]
+      }
+    ],
+    "expected": {
+      "total_appearances": 3,
+      "insufficient_data": false,
+      "last_seen_at": "2026-12-17T14:40:00+00:00",
+      "zones": [
+        {"name": "红色包装袋旁", "visits": 3, "seconds": 5, "role": "活动区域"},
+        {"name": "绿色容器边缘", "visits": 2, "seconds": 0, "role": "活动区域"}
+      ],
+      "paths": [{"zones": ["红色包装袋旁", "绿色容器边缘"], "count": 2, "last_seen_at": "2026-12-17T14:20:00+00:00"}],
+      "recommendation_titles": ["沿主要通道布置活捉笼"],
+      "summary_zone": "红色包装袋旁"
+    }
+  },
+  {
+    "name": "repeated_hiding_path",
+    "visits": [
+      {
+        "id": "hide-1",
+        "ended_at": "2026-12-17T14:00:00+00:00",
+        "duration_seconds": 5,
+        "observations": [{"location": "绿色容器边缘", "activity": "climbing", "evidence": "仓鼠从红色包装袋旁出现，爬向绿色容器边缘，随后进入容器内部"}]
+      },
+      {
+        "id": "hide-2",
+        "ended_at": "2026-12-17T14:20:00+00:00",
+        "duration_seconds": 5,
+        "observations": [{"location": "绿色容器边缘", "activity": "climbing", "evidence": "仓鼠从红色包装袋旁出现，爬向绿色容器边缘，随后进入容器内部"}]
+      },
+      {
+        "id": "hide-3",
+        "ended_at": "2026-12-17T14:40:00+00:00",
+        "duration_seconds": 5,
+        "observations": [{"location": "绿色容器边缘", "activity": "climbing", "evidence": "仓鼠从红色包装袋旁出现，爬向绿色容器边缘，随后进入容器内部"}]
+      }
+    ],
+    "expected": {
+      "total_appearances": 3,
+      "insufficient_data": false,
+      "last_seen_at": "2026-12-17T14:40:00+00:00",
+      "zones": [
+        {"name": "绿色容器边缘", "visits": 3, "seconds": 15, "role": "活动区域"},
+        {"name": "红色包装袋旁", "visits": 3, "seconds": 0, "role": "路径节点"},
+        {"name": "容器内部", "visits": 3, "seconds": 0, "role": "藏匿候选"}
+      ],
+      "paths": [{"zones": ["红色包装袋旁", "绿色容器边缘", "容器内部"], "count": 3, "last_seen_at": "2026-12-17T14:40:00+00:00"}],
+      "recommendation_titles": ["沿主要通道布置活捉笼"],
+      "summary_zone": "绿色容器边缘"
+    }
+  }
+]

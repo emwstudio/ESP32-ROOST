@@ -80,7 +80,8 @@ struct RoostDataLoader {
                   evidence: row["raw_json"] as? String,
                   status: row["status"] as? String ?? "unknown",
                   model: row["model"] as? String,
-                  modelLatency: row["latency_seconds"] as? Double)
+                  modelLatency: row["latency_seconds"] as? Double,
+                  scene: row["scene"] as? String)
         }
     }
 

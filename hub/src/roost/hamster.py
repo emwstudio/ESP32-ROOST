@@ -135,6 +135,7 @@ def hamster_details_from_raw(raw_json: str) -> dict:
         return {}
     return {
         "location": "；".join(dict.fromkeys(observation.location for observation in observations)),
+        "observations": [{"location": observation.location, "activity": observation.activity} for observation in observations],
         "activity": ",".join(dict.fromkeys(observation.activity for observation in observations)),
         "evidence": "\n".join(dict.fromkeys(observation.evidence for observation in observations)),
         "uncertainty": "\n".join(dict.fromkeys(observation.uncertainty for observation in observations if observation.uncertainty)),

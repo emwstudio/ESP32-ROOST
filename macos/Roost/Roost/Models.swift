@@ -37,6 +37,7 @@ struct Visit: Identifiable, Hashable {
     let status: String
     let model: String?
     let modelLatency: Double?
+    let scene: String?
     var confirmedSpecies: String? {
         guard status != "needs_review", let name = species?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
         return name

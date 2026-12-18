@@ -23,7 +23,7 @@ struct Snapshot: Decodable {
         cageSubjects = try values.decodeIfPresent([CageSubject].self, forKey: .cageSubjects) ?? []
         achievements = try values.decodeIfPresent([Achievement].self, forKey: .achievements) ?? []
         cageToday = try values.decodeIfPresent([CageToday].self, forKey: .cageToday) ?? []
-        hamsterAnalysis = try values.decodeIfPresent(HamsterAnalysis.self, forKey: .hamsterAnalysis)
+        hamsterAnalysis = (try? values.decodeIfPresent(HamsterAnalysis.self, forKey: .hamsterAnalysis)) ?? nil
     }
 }
 

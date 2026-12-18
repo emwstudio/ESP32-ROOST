@@ -38,7 +38,7 @@ Hub 默认在 `0.0.0.0:8765` 提供无认证的只读 HTTP 接口，实际保护
 | `GET /api/v0.2/recordings/<visit-id>.mp4` | 按数据库 ID 读取录像；支持 HEAD 和单段 `Range: bytes=...` |
 | `GET /api/v0.2/live.mjpeg` | Mac 中继的原始 JPEG MJPEG 帧流 |
 
-快照只读查询 SQLite，不触发模型调用。旧 Hub 缺少 `cage_subjects`、`achievements`、`hamster_analysis` 等字段时 App 使用空默认值或空状态，旧场景录像继续可读。`recording_url` 只在数据库对应的真实 MP4 存在时返回；缺失时为 `null`，App 不创建播放器。
+快照只读查询 SQLite，不触发模型调用。旧 Hub 缺少 `cage_subjects`、`achievements`、`hamster_analysis` 等字段时 App 使用空默认值或空状态，旧场景录像继续可读。`hamster_analysis` 为 null、空对象、空数组或字段类型错误时，仅分析页进入空状态，不影响其余快照和录像。`recording_url` 只在数据库对应的真实 MP4 存在时返回；缺失时为 `null`，App 不创建播放器。
 
 仓鼠场景的快照新增可选 `hamster_analysis`，字段为 `source/model/summary/data_note/total_appearances/last_seen_at/active_hours/zones/paths/recommendations/insufficient_data`。`active_hours` 包含本地 `hour/count`；`zones` 包含 `name/visits/seconds/role`；`paths` 包含 `zones/count/last_seen_at`；建议包含 `title/detail/zone`。少于 3 次真实有效记录时 `insufficient_data=true`，不输出具体活捉位置。
 

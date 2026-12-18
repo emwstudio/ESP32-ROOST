@@ -35,12 +35,12 @@ struct HamsterAnalysisView: View {
 
                             HStack(spacing: 12) {
                                 AnalysisMetric(value: "\(analysis.totalAppearances)", title: "有效出现", icon: "eye.fill")
-                                AnalysisMetric(value: "\(analysis.primaryPath?.count ?? 0)", title: "主要路径", icon: "arrow.triangle.turn.up.right.diamond.fill")
+                                AnalysisMetric(value: analysis.insufficientData ? "待积累" : "\(analysis.primaryPath?.count ?? 0)", title: "主要路径", icon: "arrow.triangle.turn.up.right.diamond.fill")
                             }
 
                             AnalysisCard(title: "活动路径", icon: "point.topleft.down.curvepath.point.bottomright.up") {
                                 if analysis.paths.isEmpty {
-                                    AnalysisEmpty(text: "还缺少可见的移动路径")
+                                    AnalysisEmpty(text: analysis.insufficientData ? "样本不足，暂不判断常用路径" : "还缺少可见的移动路径")
                                 } else {
                                     ForEach(analysis.paths) { path in
                                         HStack(alignment: .top, spacing: 10) {

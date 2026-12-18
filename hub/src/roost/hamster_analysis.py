@@ -1,9 +1,15 @@
 import json
+import math
 import re
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+
+
+UNKNOWN_LOCATION = "视野内（位置待确认）"
+UNKNOWN_LOCATIONS = {"unknown", "null", "未知", "不确定", "无法判断", "位置待确认", "视野内", UNKNOWN_LOCATION}
+MAX_INT64 = 2 ** 63 - 1
 
 
 def _time(value):
@@ -16,25 +22,44 @@ def _time(value):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def _location(visit) -> str:
-    location = visit.get("location")
-    if not isinstance(location, str) or not location.strip() or location.casefold() in {"unknown", "null", "未知", "不确定"}:
-        return "视野内（位置待确认）"
-    return location.strip()
+def _known_location(value) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return None if not value or value.casefold() in UNKNOWN_LOCATIONS else value
 
 
-def _path(visit) -> list:
-    location = _location(visit)
+def _location_list(value) -> list:
+    if not isinstance(value, str):
+        return []
+    return list(dict.fromkeys(filter(None, (_known_location(item) for item in value.split("；")))))
+
+
+def _observations(visit) -> list:
+    raw = visit.get("observations")
+    if isinstance(raw, list):
+        result = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            location = _known_location(item.get("location"))
+            activity = item.get("activity")
+            if location is not None:
+                result.append((location, activity if isinstance(activity, str) else ""))
+        return result
+    locations = _location_list(visit.get("location"))
+    activity = visit.get("activity")
+    activities = activity.split(",") if isinstance(activity, str) else []
+    return list(zip(locations, activities)) if len(locations) == len(activities) else [(location, "") for location in locations]
+
+
+def _path(visit, locations) -> list:
     evidence = visit.get("evidence") if isinstance(visit.get("evidence"), str) else ""
-    source = re_search(r"从([^，。]+?)(?:出现|爬向|钻入|进入)", evidence)
-    destination = re_search(r"进入([^，。]+?)(?:内部|内)", evidence)
-    zones = []
-    if source:
-        zones.append(source)
-    zones.append(location)
-    if destination:
-        zones.append(destination + "内部")
-    return list(dict.fromkeys(zones))
+    source = _known_location(re_search(r"从([^，。\n]+?)(?:出现|爬向|钻入|进入)", evidence))
+    destination = _known_location(re_search(r"进入([^，。\n]+?)(?:内部|内)", evidence))
+    zones = ([source] if source else []) + locations + ([destination + "内部"] if destination else [])
+    zones = list(dict.fromkeys(zones))
+    return zones if len(zones) >= 2 else []
 
 
 def re_search(pattern: str, value: str):
@@ -42,10 +67,12 @@ def re_search(pattern: str, value: str):
     return match.group(1).strip() if match else None
 
 
-def _zone_role(zone: str, visit) -> str:
-    if "内部" in zone and any(term in visit.get("evidence", "") for term in ("进入", "藏", "躲")):
-        return "藏匿候选"
-    return {"eating": "进食点", "drinking": "饮水点", "resting": "休息点"}.get(visit.get("activity"), "活动通道")
+def _duration(visit) -> float:
+    try:
+        seconds = float(visit.get("duration_seconds") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return max(0.0, seconds) if math.isfinite(seconds) else 0.0
 
 
 def _continue_observing(count: int) -> list:
@@ -56,37 +83,72 @@ def _continue_observing(count: int) -> list:
     }]
 
 
+def _default_summary(count: int, direct_counts) -> str:
+    if not count:
+        return "暂无可分析的仓鼠活动记录。"
+    if direct_counts:
+        maximum = max(direct_counts.values())
+        leaders = [name for name, value in direct_counts.items() if value == maximum]
+        if len(leaders) == 1:
+            return f"共记录 {count} 次有效仓鼠活动；记录最多的已知位置是{leaders[0]}（{maximum}次）。"
+    return f"共记录 {count} 次有效仓鼠活动；已汇总实际可见位置，不判断主要区域。"
+
+
 def summarize_hamster_visits(visits, *, model: Optional[str] = None, summary: Optional[str] = None) -> dict:
     visits = list(visits)
+    insufficient = len(visits) < 3
     hours = Counter()
+    direct_counts = Counter()
     zones = {}
+    zone_activities = {}
+    hiding_evidence = set()
     paths = {}
     for visit in visits:
         ended = _time(visit.get("ended_at")) or _time(visit.get("started_at"))
         if ended is not None:
             hours[ended.astimezone().hour] += 1
-        location = _location(visit)
-        seconds = max(0, float(visit.get("duration_seconds") or 0))
-        if location not in zones:
-            zones[location] = {"name": location, "visits": 0, "seconds": 0.0, "role": _zone_role(location, visit)}
-        zones[location]["visits"] += 1
-        zones[location]["seconds"] += seconds
-        path = _path(visit)
-        for zone in path:
-            if zone == location:
-                continue
-            if zone not in zones:
-                zones[zone] = {"name": zone, "visits": 0, "seconds": 0.0, "role": _zone_role(zone, visit)}
-            zones[zone]["visits"] += 1
-        key = tuple(path)
-        if key not in paths:
-            paths[key] = {"zones": path, "count": 0, "last_seen_at": None}
-        paths[key]["count"] += 1
-        ended_text = visit.get("ended_at") if isinstance(visit.get("ended_at"), str) else None
-        current = _time(paths[key]["last_seen_at"])
-        if ended_text and (current is None or (_time(ended_text) or current) >= current):
-            paths[key]["last_seen_at"] = ended_text
-    insufficient = len(visits) < 3
+        observations = _observations(visit)
+        locations = list(dict.fromkeys(location for location, _ in observations))
+        evidence = visit.get("evidence") if isinstance(visit.get("evidence"), str) else ""
+        path = [] if insufficient else _path(visit, locations)
+        for location, activity in observations:
+            zone_activities.setdefault(location, set()).add(activity)
+        names = list(dict.fromkeys(locations + path))
+        for name in names:
+            if name not in zones:
+                zones[name] = {"name": name, "visits": 0, "seconds": 0.0, "role": "观察位置"}
+            zones[name]["visits"] += 1
+            if name in locations:
+                direct_counts[name] += 1
+                if len(locations) == 1:
+                    zones[name]["seconds"] += _duration(visit)
+            if name.endswith("内部") and any(term in evidence for term in ("进入", "藏", "躲")):
+                hiding_evidence.add(name)
+        if not locations:
+            if UNKNOWN_LOCATION not in zones:
+                zones[UNKNOWN_LOCATION] = {"name": UNKNOWN_LOCATION, "visits": 0, "seconds": 0.0, "role": "位置待确认"}
+            zones[UNKNOWN_LOCATION]["visits"] += 1
+        if path:
+            key = tuple(path)
+            if key not in paths:
+                paths[key] = {"zones": path, "count": 0, "last_seen_at": None}
+            paths[key]["count"] += 1
+            ended_text = visit.get("ended_at") if isinstance(visit.get("ended_at"), str) else None
+            current = _time(paths[key]["last_seen_at"])
+            if ended_text and (current is None or (_time(ended_text) or current) >= current):
+                paths[key]["last_seen_at"] = ended_text
+    for name, zone in zones.items():
+        if name == UNKNOWN_LOCATION:
+            continue
+        if insufficient:
+            zone["role"] = "观察位置"
+        elif name in hiding_evidence and zone["visits"] >= 2:
+            zone["role"] = "藏匿候选"
+        elif name in zone_activities:
+            activities = zone_activities[name]
+            zone["role"] = {"eating": "进食点", "drinking": "饮水点", "resting": "休息点"}.get(next(iter(activities)), "活动区域") if len(activities) == 1 else "活动区域"
+        else:
+            zone["role"] = "路径节点"
     common = max(paths.values(), key=lambda item: item["count"], default=None)
     if insufficient:
         recommendations = _continue_observing(len(visits))
@@ -97,25 +159,23 @@ def summarize_hamster_visits(visits, *, model: Optional[str] = None, summary: Op
             "title": "沿主要通道布置活捉笼",
             "detail": f"可在{route}沿线放置活捉笼；依据{common['count']}次同一路径记录，仍需结合现场复核调整。",
             "zone": route,
-        }]
+        }] if route else _continue_observing(len(visits))
     else:
         recommendations = [{
             "title": "继续观察",
-            "detail": "现有路径较为分散，暂不判断常用通道或活捉笼位置。",
+            "detail": "现有可见路径较为分散或仅有原地停留，暂不判断常用通道或活捉笼位置。",
             "zone": "",
         }]
-    last_seen = max((value for value in (visit.get("ended_at") for visit in visits) if _time(value)), key=_time, default=None)
-    if summary is None:
-        summary = f"共记录 {len(visits)} 次有效仓鼠活动；主要出现在{zones[next(iter(zones))]['name']}。" if visits else "暂无可分析的仓鼠活动记录。"
+    last_seen = max((value for value in (visit.get("ended_at") or visit.get("started_at") for visit in visits) if _time(value)), key=_time, default=None)
     return {
         "source": "real",
         "model": model or next((visit.get("model") for visit in visits if visit.get("model")), "MiniCPM-V-4.7-35B-A3B"),
-        "summary": summary,
+        "summary": _default_summary(len(visits), direct_counts) if summary is None else summary,
         "data_note": "真实观察；位置和动作依据模型证据，少量记录不代表稳定习性。" if not insufficient else "真实观察；样本不足，继续积累后再判断常用路径。",
         "total_appearances": len(visits),
         "last_seen_at": last_seen,
         "active_hours": [{"hour": hour, "count": hours[hour]} for hour in sorted(hours)],
-        "zones": list(zones.values()),
+        "zones": sorted(zones.values(), key=lambda zone: (-zone["visits"], zone["name"])),
         "paths": sorted(paths.values(), key=lambda item: (-item["count"], item["zones"])),
         "recommendations": recommendations,
         "insufficient_data": insufficient,
@@ -123,7 +183,16 @@ def summarize_hamster_visits(visits, *, model: Optional[str] = None, summary: Op
 
 
 def _nonnegative_int(value) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_INT64
+
+
+def _nonnegative_number(value) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return value >= 0 and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _valid_demo(document) -> bool:
@@ -135,9 +204,9 @@ def _valid_demo(document) -> bool:
         return False
     if document.get("last_seen_at") is not None and not isinstance(document["last_seen_at"], str):
         return False
-    if not isinstance(document.get("summary", ""), str) or not isinstance(document.get("model", ""), str):
+    if not isinstance(document.get("summary"), str) or not isinstance(document.get("model"), str):
         return False
-    if not isinstance(document.get("insufficient_data", False), bool):
+    if not isinstance(document.get("insufficient_data"), bool):
         return False
     for key in ("active_hours", "zones", "paths", "recommendations"):
         if not isinstance(document.get(key), list):
@@ -147,7 +216,7 @@ def _valid_demo(document) -> bool:
     for zone in document["zones"]:
         if not isinstance(zone, dict) or not isinstance(zone.get("name"), str) or not zone["name"].strip():
             return False
-        if not _nonnegative_int(zone.get("visits")) or not isinstance(zone.get("seconds"), (int, float)) or zone["seconds"] < 0:
+        if not _nonnegative_int(zone.get("visits")) or not _nonnegative_number(zone.get("seconds")):
             return False
         if not isinstance(zone.get("role"), str):
             return False
@@ -169,10 +238,4 @@ def load_hamster_analysis_override(root: Path) -> Optional[dict]:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not _valid_demo(document):
-        return None
-    document.setdefault("summary", "")
-    document.setdefault("model", "")
-    document.setdefault("last_seen_at", None)
-    document.setdefault("insufficient_data", False)
-    return document
+    return document if _valid_demo(document) else None

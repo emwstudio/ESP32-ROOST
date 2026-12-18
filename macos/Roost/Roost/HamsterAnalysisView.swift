@@ -24,14 +24,14 @@ struct HamsterAnalysisView: View {
 
                     HStack(spacing: 12) {
                         AnalysisMetric(title: "有效出现", value: "\(analysis.totalAppearances)", icon: "eye.fill")
-                        AnalysisMetric(title: "主要路径", value: "\(analysis.primaryPath?.count ?? 0)", icon: "arrow.triangle.turn.up.right.diamond.fill")
+                        AnalysisMetric(title: "主要路径", value: analysis.insufficientData ? "待积累" : "\(analysis.primaryPath?.count ?? 0)", icon: "arrow.triangle.turn.up.right.diamond.fill")
                         AnalysisMetric(title: "最近出现", value: analysis.lastSeenAt.flatMap(RoostDates.date).map(RoostDates.time.string) ?? "尚无记录", icon: "clock.fill")
                     }
 
                     HStack(alignment: .top, spacing: 16) {
                         AnalysisCard(title: "活动路径", icon: "point.topleft.down.curvepath.point.bottomright.up") {
                             if analysis.paths.isEmpty {
-                                AnalysisEmpty(text: "还缺少可见的移动路径")
+                                AnalysisEmpty(text: analysis.insufficientData ? "样本不足，暂不判断常用路径" : "还缺少可见的移动路径")
                             } else {
                                 ForEach(analysis.paths) { path in
                                     HStack(alignment: .top, spacing: 12) {
@@ -67,19 +67,21 @@ struct HamsterAnalysisView: View {
                         if analysis.activeHours.isEmpty {
                             AnalysisEmpty(text: "尚无分时段记录")
                         } else {
-                            HStack(alignment: .bottom, spacing: 24) {
-                                ForEach(analysis.activeHours) { item in
-                                    let maximum = max(1, analysis.activeHours.map(\.count).max() ?? 1)
-                                    VStack(spacing: 6) {
-                                        Text("\(item.count)次").font(.caption)
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(.green)
-                                            .frame(width: 34, height: max(8, CGFloat(item.count) / CGFloat(maximum) * 76))
-                                        Text("\(item.hour):00").font(.caption).foregroundStyle(.secondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(alignment: .bottom, spacing: 24) {
+                                    ForEach(analysis.activeHours) { item in
+                                        let maximum = max(1, analysis.activeHours.map(\.count).max() ?? 1)
+                                        VStack(spacing: 6) {
+                                            Text("\(item.count)次").font(.caption)
+                                            RoundedRectangle(cornerRadius: 4)
+                                                .fill(.green)
+                                                .frame(width: 34, height: max(8, CGFloat(item.count) / CGFloat(maximum) * 76))
+                                            Text("\(item.hour):00").font(.caption).foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .center)
                             }
-                            .frame(maxWidth: .infinity, alignment: .center)
                         }
                     }
 

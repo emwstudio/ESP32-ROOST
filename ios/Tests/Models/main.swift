@@ -99,6 +99,13 @@ struct ModelChecks {
         require(demo.zones[0].name == "绿色容器边缘", "activity zone must decode")
         require(demo.sourceLabel == "演示数据", "demo must be labeled in the UI")
         require(oldSnapshot.hamsterAnalysis == nil, "old Hub without analysis must be nil")
+        for invalid in ["null", "{}", "[]", "\"unexpected\"", "{\"source\":\"demo\",\"zones\":[]}"] {
+            let fragment = #"{"visits":[],"summaries":[],"stats":{"visit_count":0,"candidate_species_count":0,"total_duration_seconds":0,"behavior_counts":{},"species_counts":{}},"hamster_analysis":"VALUE"}"#
+                .replacingOccurrences(of: "\"VALUE\"", with: invalid)
+            let decoded = try decoder.decode(Snapshot.self, from: Data(fragment.utf8))
+            require(decoded.hamsterAnalysis == nil, "invalid optional analysis must not invalidate the rest of the snapshot: \(invalid)")
+            require(decoded.visits.isEmpty && decoded.stats.visitCount == 0, "valid snapshot content must survive invalid optional analysis")
+        }
         print("Cage and legacy snapshot models: all checks passed")
     }
 }

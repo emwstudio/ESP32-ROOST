@@ -187,7 +187,7 @@ class MobileAPIServer:
             request.send_error(404)
 
     def _json(self, request: BaseHTTPRequestHandler, payload: Dict) -> None:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        data = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         request.send_response(200)
         request.send_header("Content-Type", "application/json; charset=utf-8")
         request.send_header("Content-Length", str(len(data)))
@@ -249,6 +249,7 @@ class MobileAPIServer:
                 details = hamster_details_from_raw(raw_json)
                 visit["evidence"] = details.get("evidence", "")
                 visit["location"] = details.get("location")
+                visit["observations"] = details.get("observations", [])
                 visit["activity"] = details.get("activity")
                 visit["uncertainty"] = details.get("uncertainty") or None
             else:
