@@ -30,6 +30,7 @@ struct RoostApp: App {
                     Group {
                         switch store.section {
                         case .recordings: RecordingsView()
+                        case .analysis: HamsterAnalysisView()
                         case .speech: SpeechStudioView()
                         }
                     }
@@ -58,17 +59,19 @@ struct RoostApp: App {
 }
 
 enum RoostSection: String, CaseIterable, Identifiable {
-    case recordings, speech
+    case recordings, analysis, speech
     var id: String { rawValue }
     var title: String {
         switch self {
         case .recordings: "录像"
+        case .analysis: "分析"
         case .speech: "提示音"
         }
     }
     var icon: String {
         switch self {
         case .recordings: "play.rectangle"
+        case .analysis: "map"
         case .speech: "waveform"
         }
     }

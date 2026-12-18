@@ -63,6 +63,14 @@ struct Snapshot {
     let recordings: [Recording]
     let visits: [Visit]
     let summaries: [DailySummary]
+    let hamsterAnalysis: HamsterAnalysis?
+
+    init(recordings: [Recording], visits: [Visit], summaries: [DailySummary], hamsterAnalysis: HamsterAnalysis? = nil) {
+        self.recordings = recordings
+        self.visits = visits
+        self.summaries = summaries
+        self.hamsterAnalysis = hamsterAnalysis
+    }
 }
 
 enum RoostDates {

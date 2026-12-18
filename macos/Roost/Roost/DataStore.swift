@@ -7,7 +7,7 @@ struct RoostDataLoader {
     func load(directory: URL) async throws -> Snapshot {
         let visits = try loadVisits(directory: directory)
         let summaries = try loadSummaries(directory: directory)
-        return Snapshot(recordings: try await loadRecordings(directory: directory, visits: visits), visits: visits, summaries: summaries)
+        return Snapshot(recordings: try await loadRecordings(directory: directory, visits: visits), visits: visits, summaries: summaries, hamsterAnalysis: try? loadHamsterAnalysis(directory: directory))
     }
 
     private func database(directory: URL) throws -> OpaquePointer? {
@@ -93,6 +93,14 @@ struct RoostDataLoader {
         }
     }
 
+    private func loadHamsterAnalysis(directory: URL) throws -> HamsterAnalysis? {
+        let url = directory.appendingPathComponent("analysis.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(HamsterAnalysis.self, from: try Data(contentsOf: url))
+    }
+
     static func recordingURL(for clipPath: String, directory: URL) -> URL {
         if clipPath.hasPrefix("/") { return URL(fileURLWithPath: clipPath) }
         let local = directory.appendingPathComponent(clipPath)
@@ -147,6 +155,7 @@ final class RoostStore: ObservableObject {
     @Published var recordings: [Recording] = []
     @Published var visits: [Visit] = []
     @Published var summaries: [DailySummary] = []
+    @Published var hamsterAnalysis: HamsterAnalysis?
     @Published var selectedRecordingID: String?
     @Published var selectedVisitID: String?
     @Published var pendingSeekTime: Double?
@@ -198,6 +207,7 @@ final class RoostStore: ObservableObject {
             recordings = snapshot.recordings
             visits = snapshot.visits
             summaries = snapshot.summaries
+            hamsterAnalysis = snapshot.hamsterAnalysis
             if !recordings.contains(where: { $0.id == selectedRecordingID }) { selectedRecordingID = recordings.first?.id }
             if !visits.contains(where: { $0.id == selectedVisitID }) { selectedVisitID = visits.first?.id }
         } catch {
@@ -235,6 +245,9 @@ enum RoostSelfCheck {
             print("Review candidates: \(reviewCandidates.sorted().joined(separator: ", "))")
             let store = await MainActor.run { RoostStore(dataDirectory: directory) }
             print("Data directory: \(directory.path)")
+            if let analysis = snapshot.hamsterAnalysis {
+                print("Hamster analysis: \(analysis.source), appearances=\(analysis.totalAppearances)")
+            }
             for visit in snapshot.visits {
                 let url = await MainActor.run { store.recordingURL(for: visit) }
                 let exists = FileManager.default.fileExists(atPath: url.path)

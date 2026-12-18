@@ -83,6 +83,22 @@ struct ModelChecks {
         require(hamsterVisit.subjectNames == nil, "hamster must not have bird subjects")
         require(hamsterVisit.hamsterLocationName == "绿色容器边缘", "hamster location must survive decoding")
         require(hamsterVisit.hamsterActivityName == "攀爬", "hamster activity must use activity semantics")
+        let analysisJSON = #"""
+        {"source":"demo","model":"MiniCPM5-15B-A2.5B","summary":"演示归纳","data_note":"演示数据，不用于真实抓捕决策",
+          "total_appearances":18,"last_seen_at":"2026-12-17T23:48:00+08:00",
+          "active_hours":[{"hour":22,"count":12}],
+          "zones":[{"name":"绿色容器边缘","visits":14,"seconds":82.0,"role":"活动通道"}],
+          "paths":[{"zones":["红色包装袋旁","绿色容器边缘","绿色容器内部"],"count":12,"last_seen_at":"2026-12-17T23:48:00+08:00"}],
+          "recommendations":[{"title":"沿主要通道布置活捉笼","detail":"演示建议","zone":"红色包装袋旁 → 绿色容器边缘"}],
+          "insufficient_data":false}
+        """#
+        let demo = try decoder.decode(HamsterAnalysis.self, from: Data(analysisJSON.utf8))
+        require(demo.source == "demo", "demo source must remain explicit")
+        require(demo.totalAppearances == 18, "demo appearance count must decode")
+        require(demo.primaryPath?.count == 12, "primary path count must decode")
+        require(demo.zones[0].name == "绿色容器边缘", "activity zone must decode")
+        require(demo.sourceLabel == "演示数据", "demo must be labeled in the UI")
+        require(oldSnapshot.hamsterAnalysis == nil, "old Hub without analysis must be nil")
         print("Cage and legacy snapshot models: all checks passed")
     }
 }

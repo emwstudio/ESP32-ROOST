@@ -8,9 +8,10 @@ struct Snapshot: Decodable {
     let cageSubjects: [CageSubject]
     let achievements: [Achievement]
     let cageToday: [CageToday]
+    let hamsterAnalysis: HamsterAnalysis?
 
     enum CodingKeys: String, CodingKey {
-        case scene, visits, summaries, stats, cageSubjects, achievements, cageToday
+        case scene, visits, summaries, stats, cageSubjects, achievements, cageToday, hamsterAnalysis
     }
 
     init(from decoder: Decoder) throws {
@@ -22,6 +23,7 @@ struct Snapshot: Decodable {
         cageSubjects = try values.decodeIfPresent([CageSubject].self, forKey: .cageSubjects) ?? []
         achievements = try values.decodeIfPresent([Achievement].self, forKey: .achievements) ?? []
         cageToday = try values.decodeIfPresent([CageToday].self, forKey: .cageToday) ?? []
+        hamsterAnalysis = try values.decodeIfPresent(HamsterAnalysis.self, forKey: .hamsterAnalysis)
     }
 }
 

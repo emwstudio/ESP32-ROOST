@@ -15,13 +15,22 @@ struct RootView: View {
                 .tabItem { Label("动态", systemImage: "film") }
                 .tag(AppTab.visits)
                 .accessibilityIdentifier("tab-visits")
+            if store.snapshot?.scene == "hamster" {
+                HamsterAnalysisView(store: store)
+                    .tabItem { Label("分析", systemImage: "map") }
+                    .tag(AppTab.analysis)
+                    .accessibilityIdentifier("tab-hamster-analysis")
+            }
         }
         .tint(RoostTheme.sage)
+        .onChange(of: store.snapshot?.scene) { _, scene in
+            if scene != "hamster" { selectedTab = .live }
+        }
     }
 }
 
 private enum AppTab {
-    case live, visits
+    case live, visits, analysis
 }
 
 struct SnapshotStateView<Content: View>: View {
