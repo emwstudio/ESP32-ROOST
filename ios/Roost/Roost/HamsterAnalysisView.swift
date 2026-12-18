@@ -122,7 +122,7 @@ struct HamsterAnalysisView: View {
                                 .foregroundStyle(analysis.source == "demo" ? RoostTheme.orange : .secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             if !analysis.model.isEmpty {
-                                Text("归纳模型：\(analysis.model)")
+                                Text("\(analysis.source == "demo" ? "归纳模型" : "观察模型")：\(analysis.model)")
                                     .font(.caption2).foregroundStyle(.tertiary)
                                     .textSelection(.enabled)
                             }

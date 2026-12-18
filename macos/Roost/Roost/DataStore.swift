@@ -7,7 +7,7 @@ struct RoostDataLoader {
     func load(directory: URL) async throws -> Snapshot {
         let visits = try loadVisits(directory: directory)
         let summaries = try loadSummaries(directory: directory)
-        return Snapshot(recordings: try await loadRecordings(directory: directory, visits: visits), visits: visits, summaries: summaries, hamsterAnalysis: try? loadHamsterAnalysis(directory: directory))
+        return Snapshot(recordings: try await loadRecordings(directory: directory, visits: visits), visits: visits, summaries: summaries, hamsterAnalysis: loadHamsterAnalysis(directory: directory, visits: visits))
     }
 
     private func database(directory: URL) throws -> OpaquePointer? {
@@ -93,12 +93,16 @@ struct RoostDataLoader {
         }
     }
 
-    private func loadHamsterAnalysis(directory: URL) throws -> HamsterAnalysis? {
+    private func loadHamsterAnalysis(directory: URL, visits: [Visit]) -> HamsterAnalysis? {
         let url = directory.appendingPathComponent("analysis.json")
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try decoder.decode(HamsterAnalysis.self, from: try Data(contentsOf: url))
+        if let data = try? Data(contentsOf: url) {
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            if let demo = try? decoder.decode(HamsterAnalysis.self, from: data), demo.isValidDemo {
+                return demo
+            }
+        }
+        return .observed(visits: visits)
     }
 
     static func recordingURL(for clipPath: String, directory: URL) -> URL {
@@ -246,7 +250,7 @@ enum RoostSelfCheck {
             let store = await MainActor.run { RoostStore(dataDirectory: directory) }
             print("Data directory: \(directory.path)")
             if let analysis = snapshot.hamsterAnalysis {
-                print("Hamster analysis: \(analysis.source), appearances=\(analysis.totalAppearances)")
+                print("Hamster analysis: \(analysis.source), appearances=\(analysis.totalAppearances), insufficient_data=\(analysis.insufficientData)")
             }
             for visit in snapshot.visits {
                 let url = await MainActor.run { store.recordingURL(for: visit) }

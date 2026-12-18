@@ -16,7 +16,7 @@
 
 ## 方案
 
-1. Python 从真实 visits 聚合时间、区域、可见路径和谨慎建议。`hamster_analysis.json` 仅作为拍摄演示的显式覆盖，要求 `source="demo"` 和含“演示”的 `data_note`。
+1. Python 从真实 visits 聚合时间、区域、可见路径和谨慎建议。`analysis.json` 仅作为拍摄演示的显式覆盖，要求 `source="demo"` 和含“演示”的 `data_note`。
 2. `GET /api/v0.2/snapshot` 在 `scene=hamster` 时新增 `hamster_analysis`，不改变原 visits 的语义。
 3. iPhone 在仓鼠场景增加“分析”标签；Mac 增加“分析”入口。共用同一 JSON 字段，不把静态演示文案当作真实模型结果。
 4. 使用独立演示文件生成多次、跨夜的示例路径，由 MiniCPM5 生成简短归纳；页面结构化数字以演示文件为准，模型只负责文字总结。
@@ -42,6 +42,6 @@
 ## 验收
 
 - 真实 1 次记录不生成常用路径或具体布置建议；多条明确证据才生成通道建议。
-- 没有 `hamster_analysis.json` 时使用真实聚合；文件缺失、非法来源或缺“演示”说明时不能覆盖真实结果。
+- 没有 `analysis.json` 时使用真实聚合；文件缺失、非法来源或缺“演示”说明时不能覆盖真实结果。Mac 独立读取 SQLite 时也从真实仓鼠记录回退，不把旧鸟类事件混入；单次记录不推断完整路径。
 - 旧 Hub 字段缺失、空数组、nil 时间和不同屏幕尺寸下不崩溃、不遮挡。
 - 保留无音轨视频及同步 MOSS；Mac/iPhone 能查看分析并回放对应视频。

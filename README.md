@@ -2,21 +2,24 @@
 
 **Version 0.2.0 · MIT License**
 
-用 ESP32、Mac 和 MiniCPM 系列模型搭建的本地观察系统。v0.2.0 聚焦仓鼠的 **直播、事件录像和出现提醒**：仓鼠出现时，桌面小屏显示提醒，并用 MOSS 参考音色播报它在哪里、在做什么。
+用 ESP32、Mac 和 MiniCPM 系列模型搭建的本地观察系统。v0.2.0 聚焦仓鼠的 **直播、事件录像、出现提醒和活动分析**：仓鼠出现时，桌面小屏显示提醒，并用 MOSS 参考音色播报它在哪里、在做什么。
 
-原鸟笼 `cage` 与阳台 `balcony` 场景及旧数据保留；简化后的客户端不再展示双鸟统计、行为分析或成就页面。默认 Hub 场景仍是 `balcony`，仓鼠监测需显式设置 `ROOST_SCENE=hamster` 或 `--scene hamster`。
+原鸟笼 `cage` 与阳台 `balcony` 场景及旧数据保留；简化后的客户端不再展示双鸟统计或成就页面。默认 Hub 场景仍是 `balcony`，仓鼠监测需显式设置 `ROOST_SCENE=hamster` 或 `--scene hamster`。
 
 ## 核心功能
 
 - **实时监视**：摄像头通过局域网向 Mac 推送原始 640×480 JPEG 画面，Mac 转发到桌面小屏和 iPhone。
 - **仓鼠出现提醒**：MiniCPM-V 返回可见位置和动作，首次确认每趟活动提醒一次，不逐帧重复播报。空证据、未确认出现或非法动作不会触发提醒。
+- **活动分析**：按出现时间、活跃时段、可见区域和路径整理记录，标注藏匿候选，并提供谨慎的活捉笼布置建议。Mac 与 iPhone 共用同一份分析口径。
 - **MOSS 提示音**：VoxCPM2 使用本地参考 WAV 及对应逐字稿合成提示音。参考音缺失或 API 失败会明确记录，不冒充 MOSS，也不影响事件录像；即使命中缓存也会先检查参考音。参考音合成默认总超时为 600 秒，需预留模型生成时间。
 - **事件录像**：保存活动片段及现场声音，可在 Mac 或 iPhone 复核。测试视频不会写入正式观察数据。
-- **Mac App**：只有 **录像、提示音** 两个入口，支持回放、修改文案、生成试听、导出 WAV 和发送到小屏。
-- **iPhone App**：原生 iOS 17+，只有 **直播、动态** 两个标签。
+- **Mac App**：保留 **录像、分析、提示音** 三个入口，支持回放、活动归纳、修改文案、生成试听、导出 WAV 和发送到小屏。
+- **iPhone App**：原生 iOS 17+，仓鼠场景为 **直播、动态、分析** 三个标签；旧场景保留直播与动态。
 - **摄像头 OTA**：支持通过本地网络更新摄像头固件，减少拆装次数。
 
 提示只说模型实际看见的内容。位置未知时使用“视野内”；动作未知时明确“具体动作待确认”。不编品种、健康结论或摄入量。
+
+真实记录少于 3 次时只显示已观察事实并提示继续观察，不判断常用路径或具体活捉位置。藏匿候选不等于确定巢穴，建议须结合现场复核，不保证抓到。视频演示使用独立测试目录中的 `analysis.json`，必须明确标记“演示”，不写入真实 visits，也不用于真实抓捕决策。
 
 ## 系统组成
 
@@ -27,9 +30,10 @@ ESP32 摄像头板
 Mac Hub
   ├── 转发实时画面 ───────────────► ESP32 桌面监视屏
   ├── MiniCPM-V API ──────────────► 仓鼠出现、位置和动作分析
+  ├── 本地聚合 + MiniCPM5 ───────► 区域、时段、可见路径与文字归纳
   ├── VoxCPM2 API ────────────────► MOSS 参考音色提示音
-  ├── SQLite + 事件音视频 ────────► Mac App（录像 / 提示音）
-  └── 原始 JPEG MJPEG + JSON + MP4 ► iPhone App（直播 / 动态）
+  ├── SQLite + 事件音视频 ────────► Mac App（录像 / 分析 / 提示音）
+  └── 原始 JPEG MJPEG + JSON + MP4 ► iPhone App（直播 / 动态 / 分析）
 ```
 
 ### 硬件角色
@@ -47,7 +51,7 @@ Mac Hub
 | --- | --- |
 | MiniCPM-V-4.7-35B-A3B | 仓鼠出现、位置、动作及可见证据 |
 | VoxCPM2 | 使用参考音频与逐字稿生成提示音 |
-| MiniCPM5-15B-A2.5B | 保留用于旧鸟笼/阳台场景的数据归纳 |
+| MiniCPM5-15B-A2.5B | 演示活动的文字归纳及旧鸟笼/阳台场景的数据归纳 |
 
 当前通过 **ModelBest API** 使用模型，Mac 负责采集协调、运动检测、存储和展示，**不是在本地加载这些大模型**。需要可用的 ModelBest 账号、网络和 API 额度。
 
@@ -134,7 +138,9 @@ xcodebuild \
 open macos/Roost/build/Build/Products/Release/Roost.app
 ```
 
-“录像”读取真实事件；“提示音”使用 MOSS 参考音生成语音，可试听、导出或发送同一 WAV 到小屏。生成与试听不会写入仓鼠观察记录。
+“录像”读取真实事件；“分析”汇总出现时间、区域、可见路径和活捉建议；“提示音”使用 MOSS 参考音生成语音，可试听、导出或发送同一 WAV 到小屏。生成与试听不会写入仓鼠观察记录。
+
+Mac 直接读取所选目录的 SQLite。若存在合法演示 `analysis.json`（`source="demo"` 且 `data_note` 含“演示”），显示独立演示分析；文件缺失、损坏或来源非法时回退真实仓鼠记录，不会用演示数字覆盖真实结果。没有有效仓鼠证据的旧鸟类数据不会生成仓鼠分析。真实结构化区域、时间和路径在本地聚合；MiniCPM5 文字归纳的模型标识只在实际调用过该模型时展示。
 
 若数据目录不在默认位置，通过“选择数据目录”指向包含 `roost.db` 和 `live/` 的目录。小屏传输回执与实际听感分别验证。
 
@@ -167,8 +173,9 @@ PYTHONPATH=hub/src python3 -m roost.hamster \
 
 - **直播**：原始画质、实测帧率、全屏观看和断线重连。
 - **动态**：仓鼠活动录像、现场声音、模型证据和不确定性。
+- **分析**：真实或明确标记的演示来源、最近出现、活跃时段、区域停留、可见路径和活捉建议。样本不足只提示继续观察，不显示虚假规律。
 
-快照每 15 秒刷新；直播持续连接，不等待模型分析。详细连接和接口见 [iPhone 客户端文档](docs/mobile-ios.md)。
+快照每 15 秒刷新；直播持续连接，不等待模型分析。仓鼠场景的分析字段为 `hamster_analysis`，旧 Hub 缺少该字段时正常显示空状态。详细连接和接口见 [iPhone 客户端文档](docs/mobile-ios.md)。
 
 ## 数据与隐私
 
@@ -191,6 +198,13 @@ data/
 
 ```bash
 PYTHONPATH=hub/src python3 -m unittest discover -s hub/tests -v
+
+swiftc -parse-as-library \
+  macos/Roost/Roost/Models.swift \
+  macos/Roost/Roost/HamsterAnalysis.swift \
+  macos/Roost/Roost/DataStore.swift \
+  macos/Tests/HamsterAnalysis/main.swift \
+  -o .ios-build/mac-hamster-analysis-check && .ios-build/mac-hamster-analysis-check
 
 macos/Roost/build/Build/Products/Release/Roost.app/Contents/MacOS/Roost \
   --self-check data
