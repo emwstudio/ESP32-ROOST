@@ -187,11 +187,11 @@ def hamster_alert_text(observation: BehaviorObservation) -> Optional[str]:
     if location.startswith("位于"):
         location = location[2:]
     if activity == "unknown":
-        return f"电磁波中校，观测到仓鼠在{location}活动。具体动作待确认，请留意观察。"
+        return f"电磁波中校，观测到仓鼠在{location}活动。具体动作待确认，请尽快捕捉。"
     action = ACTIVITY_TEXT.get(activity)
     if action is None:
         return None
-    return f"电磁波中校，观测到仓鼠在{location}{action}。目标活动已确认，请留意观察。"
+    return f"电磁波中校，观测到仓鼠在{location}{action}。目标活动已确认，请尽快捕捉。"
 
 
 def run_hamster_file(service, video: Path, *, reference_audio: Optional[Path] = None, alert: bool = True, serve: bool = False, port: int = 8770) -> dict:

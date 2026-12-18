@@ -756,7 +756,8 @@ class RoostService:
             raise FileNotFoundError(f"MOSS reference audio does not exist: {reference_audio}")
         key_material = f"{ALERT_COPY_VERSION}|{observation.species_zh}|{observation.behavior.value}"
         if self.scene == "hamster":
-            key_material += f"|{getattr(observation, 'location', '')}|{getattr(observation, 'activity', '')}"
+            expected = hamster_alert_text(observation)
+            key_material += f"|{getattr(observation, 'location', '')}|{getattr(observation, 'activity', '')}|{expected}"
         key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()[:16]
         audio_path = self.record_dir.parent / "audio" / "cache" / f"{key}.wav"
         audio_path.parent.mkdir(parents=True, exist_ok=True)
@@ -778,7 +779,7 @@ class RoostService:
                 "other": "活动",
                 "unknown": "来访",
             }
-            expected = hamster_alert_text(observation) if self.scene == "hamster" else f"{species}正在{behavior_names[observation.behavior.value]}，快来看看。"
+            expected = expected if self.scene == "hamster" else f"{species}正在{behavior_names[observation.behavior.value]}，快来看看。"
             if expected is None:
                 raise ValueError("No confirmed hamster activity for speech")
             fallback = False

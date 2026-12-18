@@ -125,7 +125,7 @@ private enum SpeechPython {
 
 @MainActor
 private final class SpeechStudioController: ObservableObject {
-    @Published var text = "电磁波中校，观测到仓鼠在绿色垃圾桶边缘攀爬。目标活动已确认，请留意观察。"
+    @Published var text = "电磁波中校，观测到仓鼠在绿色垃圾桶边缘攀爬。目标活动已确认，请尽快捕捉。"
     @Published var mode = SpeechVoiceMode.reference
     @Published var voiceDescription = "清亮、亲切、语速稍快，像一位自然观察伙伴"
     @Published var referenceURL: URL?

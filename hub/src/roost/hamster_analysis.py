@@ -5,6 +5,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 
 UNKNOWN_LOCATION = "视野内（位置待确认）"
@@ -195,6 +196,70 @@ def _nonnegative_number(value) -> bool:
         return False
 
 
+def _valid_demo_observations(document) -> bool:
+    observations = document.get("observations")
+    if observations is None:
+        return True
+    if not isinstance(observations, list) or len(observations) != document["total_appearances"]:
+        return False
+    try:
+        day = datetime.fromisoformat(document["demo_date"]).date()
+        zone = ZoneInfo(document["timezone"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    hours = Counter()
+    zones = {}
+    paths = {}
+    previous_end = None
+    last_seen = None
+    for observation in observations:
+        if not isinstance(observation, dict):
+            return False
+        started = _time(observation.get("started_at"))
+        ended = _time(observation.get("ended_at"))
+        duration = observation.get("duration_seconds")
+        if started is None or ended is None or not _nonnegative_number(duration) or duration <= 0:
+            return False
+        if started > ended or started.astimezone(zone).date() != day or ended.astimezone(zone).date() != day:
+            return False
+        if previous_end is not None and started < previous_end:
+            return False
+        if abs((ended - started).total_seconds() - duration) > 0.001:
+            return False
+        path = observation.get("path")
+        dwell = observation.get("zone_dwell_seconds")
+        if not isinstance(path, list) or not path or any(not isinstance(name, str) or not name.strip() for name in path):
+            return False
+        if not isinstance(dwell, dict) or not dwell or any(name not in path or not _nonnegative_number(seconds) for name, seconds in dwell.items()):
+            return False
+        if abs(sum(dwell.values()) - duration) > 0.001:
+            return False
+        hours[started.astimezone(zone).hour] += 1
+        for name in dict.fromkeys(path):
+            if name not in zones:
+                zones[name] = {"name": name, "visits": 0, "seconds": 0.0}
+            zones[name]["visits"] += 1
+            zones[name]["seconds"] += dwell.get(name, 0)
+        route = tuple(path)
+        if route not in paths:
+            paths[route] = {"zones": path, "count": 0, "last_seen_at": None}
+        paths[route]["count"] += 1
+        paths[route]["last_seen_at"] = observation["ended_at"]
+        previous_end = ended
+        last_seen = observation["ended_at"]
+    expected_hours = [{"hour": hour, "count": hours[hour]} for hour in sorted(hours)]
+    expected_zones = sorted(zones.values(), key=lambda item: item["name"])
+    actual_zones = sorted(({"name": zone["name"], "visits": zone["visits"], "seconds": zone["seconds"]} for zone in document["zones"]), key=lambda item: item["name"])
+    expected_paths = sorted(paths.values(), key=lambda item: (-item["count"], item["zones"]))
+    return (
+        document["active_hours"] == expected_hours
+        and len(actual_zones) == len(expected_zones)
+        and all(actual["name"] == expected["name"] and actual["visits"] == expected["visits"] and abs(actual["seconds"] - expected["seconds"]) <= 0.001 for actual, expected in zip(actual_zones, expected_zones))
+        and document["paths"] == expected_paths
+        and document["last_seen_at"] == last_seen
+    )
+
+
 def _valid_demo(document) -> bool:
     if not isinstance(document, dict) or document.get("source") != "demo":
         return False
@@ -227,7 +292,7 @@ def _valid_demo(document) -> bool:
             return False
         if path.get("last_seen_at") is not None and not isinstance(path["last_seen_at"], str):
             return False
-    return all(isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ("title", "detail", "zone")) for item in document["recommendations"])
+    return _valid_demo_observations(document) and all(isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ("title", "detail", "zone")) for item in document["recommendations"])
 
 
 def load_hamster_analysis_override(root: Path) -> Optional[dict]:

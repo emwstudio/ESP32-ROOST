@@ -44,6 +44,8 @@ Hub 默认在 `0.0.0.0:8765` 提供无认证的只读 HTTP 接口，实际保护
 
 拍摄演示使用离线录像根目录下的 `analysis.json`，不是真实数据库记录。只有 `source="demo"` 且 `data_note` 含“演示”的合法 JSON 才能覆盖显示；非法文件回退真实聚合。真实分析始终标记 `source="real"`，不把演示 visits 混入数据库。MiniCPM5 仅生成归纳文字，结构化演示次数、时间与路径以演示文件为准。
 
+同日演示可附 `demo_date`、`timezone` 和 `observations`。逐次记录包含起止时间、路径与各区域停留秒数，加载时校验都在同一天、时间不重叠、时长可归属，以及小时分布、区域次数、路径计数和最近出现时间与汇总一致；不一致时回退真实聚合。
+
 录像路径限制在配置的录像目录内，非法 ID、路径穿越或缺失文件返回 404。直播不重新编码、不降低摄像头分辨率，也不传输摄像头环境声；现场声音保留在事件录像中。
 
 URLSession 先返回 MJPEG 总响应，再逐个返回 `image/jpeg` 部件。`LiveStreamResponse` 接受两种合法响应，`LiveFrameAssembler` 兼容部件化 JPEG 和带 `Content-Length` 的原始 multipart 数据；半包等待补齐，截断数据不会交给 `UIImage`。

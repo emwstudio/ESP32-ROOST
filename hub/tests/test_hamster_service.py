@@ -185,9 +185,19 @@ class HamsterServiceTests(unittest.TestCase):
         self.service.control.sendto.assert_called_once()
         self.alert.assert_called_once()
 
+    def test_spoken_text_is_part_of_the_audio_cache_key(self):
+        with patch("roost.service.hamster_alert_text", side_effect=["第一版提示", "第二版提示"]), \
+             patch("roost.service.synthesize_alert", return_value=b"\x00\x00") as synthesis, \
+             patch("roost.service.send_audio_udp", return_value=1):
+            self.service.play_alert("visit-1", observation())
+            self.service.play_alert("visit-1", observation())
+        outputs = [call.args[1].name for call in synthesis.call_args_list]
+        self.assertEqual(len(set(outputs)), 2, "different spoken text must not reuse the old audio")
+
     def test_cached_alert_still_requires_moss_reference(self):
         root = Path(self.temporary.name)
-        key = hashlib.sha256(b"3|\xe4\xbb\x93\xe9\xbc\xa0|other|\xe7\xbb\xbf\xe8\x89\xb2\xe5\x9e\x83\xe5\x9c\xbe\xe6\xa1\xb6\xe8\xbe\xb9\xe7\xbc\x98|climbing").hexdigest()[:16]
+        text = "电磁波中校，观测到仓鼠在绿色垃圾桶边缘攀爬。目标活动已确认，请尽快捕捉。"
+        key = hashlib.sha256(f"3|仓鼠|other|绿色垃圾桶边缘|climbing|{text}".encode()).hexdigest()[:16]
         with wave.open(str(root / "audio" / "cache" / f"{key}.wav"), "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
