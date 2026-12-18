@@ -10,6 +10,7 @@ from typing import Dict, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
 from .hamster import hamster_details_from_raw
+from .hamster_analysis import load_hamster_analysis_override, summarize_hamster_visits
 from .storage import Storage
 
 
@@ -256,13 +257,16 @@ class MobileAPIServer:
             visit["recording_url"] = f"/api/v0.2/recordings/{visit['id']}.mp4" if available else None
             empty_subjects = {"subject_ids": None, "subject_names": None, "subject_behaviors": None} if self.scene != "cage" else {"subject_ids": [], "subject_names": [], "subject_behaviors": []}
             visit.update(subjects_by_event.get(visit["id"], empty_subjects))
-        return {
+        payload = {
             "scene": self.scene,
             "visits": visits,
             "summaries": summaries,
             "stats": {**stats, "behavior_counts": behavior_counts, "species_counts": species_counts},
             **cage,
         }
+        if self.scene == "hamster":
+            payload["hamster_analysis"] = load_hamster_analysis_override(self.record_dir.parent) or summarize_hamster_visits(visits)
+        return payload
 
     def _recording_path(self, visit_id: str) -> Optional[Path]:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", visit_id):
